@@ -89,13 +89,14 @@ export function EmotionsSheet({ mood, onPick }) {
   );
 }
 
-export function AboutSheet() {
+export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v0.6.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v0.7.0 — a virtual 3D companion.</p>
       <p className="hint">
-        Her replies come from a small built-in phrase engine, not a real AI model, so she understands a limited set of
-        topics (English and Arabic). Connecting a real AI backend is the next step.
+        {aiOn
+          ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
+          : 'Brain: built-in phrase engine (limited topics, English and Arabic). Start the server with an Anthropic API key to chat with Claude.'}
       </p>
       <p className="hint">
         The camera only starts with your permission, runs locally in the browser, and is never uploaded or saved.
