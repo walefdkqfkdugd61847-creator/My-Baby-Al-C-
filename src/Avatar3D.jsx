@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // How long each gesture lasts (ms).
 const ACTION_MS = { dance: 5200, hug: 3400, kiss: 2800, heart: 3200, gift: 2800 };
@@ -11,6 +12,7 @@ export default function Avatar3D({
   action = null, // { type, id } — a new object retriggers the gesture
   hairColor = '#17101f',
   outfitColor = '#1c1426',
+  onModelLoad,
 }) {
   const host = useRef(null);
   const moodRef = useRef(mood);
@@ -18,6 +20,8 @@ export default function Avatar3D({
   const speakingRef = useRef(speaking);
   const actionRef = useRef(null);
   const matsRef = useRef({});
+  const onModelLoadRef = useRef(onModelLoad);
+  useEffect(() => { onModelLoadRef.current = onModelLoad; }, [onModelLoad]);
 
   useEffect(() => { facePoseRef.current = facePose; }, [facePose]);
   useEffect(() => { moodRef.current = mood; }, [mood]);
@@ -69,8 +73,12 @@ export default function Avatar3D({
     under.position.set(0, -1.2, 1.5);
     scene.add(under);
 
-    const group = new THREE.Group();
+    const group = new THREE.Group(); // static stage: platform + glow
     scene.add(group);
+    const actor = new THREE.Group(); // everything that moves: built-in avatar or GLB
+    group.add(actor);
+    const proc = new THREE.Group(); // the built-in procedural avatar
+    actor.add(proc);
 
     const mat = (color, roughness = 0.72, metalness = 0) =>
       new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -104,25 +112,25 @@ export default function Avatar3D({
 
     // ---- Legs, cargo pants and chunky sneakers ----
     for (const x of [-0.29, 0.29]) {
-      const leg = box(group, dark, [x, -0.82, 0], [0.3, 0.84, 0.32]);
+      const leg = box(proc, dark, [x, -0.82, 0], [0.3, 0.84, 0.32]);
       leg.rotation.z = x < 0 ? -0.035 : 0.035;
-      box(group, dark, [x * 1.28, -0.78, 0.05], [0.07, 0.26, 0.3]); // cargo pocket
-      box(group, white, [x, -1.28, 0.12], [0.44, 0.2, 0.58]);
-      box(group, trim, [x, -1.17, 0.13], [0.38, 0.035, 0.45]);
+      box(proc, dark, [x * 1.28, -0.78, 0.05], [0.07, 0.26, 0.3]); // cargo pocket
+      box(proc, white, [x, -1.28, 0.12], [0.44, 0.2, 0.58]);
+      box(proc, trim, [x, -1.17, 0.13], [0.38, 0.035, 0.45]);
     }
 
     // ---- Oversized hoodie ----
-    const torso = sphere(group, hoodie, [0, -0.08, 0], [0.67, 0.78, 0.42]);
+    const torso = sphere(proc, hoodie, [0, -0.08, 0], [0.67, 0.78, 0.42]);
     torso.rotation.z = -0.02;
-    sphere(group, mat(0x8f5bb8, 0.5, 0.2), [0, -0.1, 0.405], [0.1, 0.085, 0.02]); // chest logo
-    sphere(group, hairGlow, [0, 0.77, -0.11], [0.73, 0.78, 0.55]); // hood behind head
+    sphere(proc, mat(0x8f5bb8, 0.5, 0.2), [0, -0.1, 0.405], [0.1, 0.085, 0.02]); // chest logo
+    sphere(proc, hairGlow, [0, 0.77, -0.11], [0.73, 0.78, 0.55]); // hood behind head
 
     // ---- Arms: pivot at the shoulder so gestures are simple rotations ----
     const arms = [];
     for (const side of [-1, 1]) {
       const arm = new THREE.Group();
       arm.position.set(side * 0.62, 0.32, 0.04);
-      group.add(arm);
+      proc.add(arm);
       sphere(arm, hoodie, [0, -0.31, 0], [0.2, 0.37, 0.21]);
       sphere(arm, skin, [0, -0.68, 0.01], [0.15, 0.15, 0.15]);
       arms.push(arm);
@@ -132,7 +140,7 @@ export default function Avatar3D({
     // ---- Head ----
     const head = new THREE.Group();
     head.position.set(0, 0.82, 0.12);
-    group.add(head);
+    proc.add(head);
     sphere(head, skin, [0, 0, 0.08], [0.62, 0.67, 0.53], 40);
     sphere(head, hair, [0, 0.36, -0.05], [0.7, 0.5, 0.6], 40);
 
@@ -178,7 +186,7 @@ export default function Avatar3D({
     // ---- Crown ----
     const crown = new THREE.Group();
     crown.position.set(0, 1.62, 0.08);
-    group.add(crown);
+    proc.add(crown);
     const crownMat = mat(0xf0baff, 0.28, 0.45);
     const crownBase = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.025, 8, 32), crownMat);
     crownBase.rotation.x = Math.PI / 2;
@@ -235,6 +243,88 @@ export default function Avatar3D({
     sphere(teddy, bowMat, [0.15, 0.55, 0.42], [0.15, 0.1, 0.06]);
     sphere(teddy, bowMat, [0, 0.55, 0.44], [0.06, 0.06, 0.06]);
 
+
+    // ---- Optional custom model: put a .glb at public/models/companion.glb ----
+    // Falls back silently to the built-in avatar when the file is missing/invalid.
+    let disposed = false;
+    let model = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
+    let idleAction = null, currentAction = null, lastActionStart = 0;
+    const morphMeshes = [];
+    const clipByName = {};
+    let lastFrame = performance.now();
+    const MORPH = {
+      smile: ['mouthsmile', 'mouthsmileleft', 'mouthsmileright', 'smile', 'happy', 'joy', 'fun'],
+      blink: ['eyeblinkleft', 'eyeblinkright', 'blink', 'blink_l', 'blink_r'],
+      jaw: ['jawopen', 'mouthopen', 'aa', 'a'],
+      angry: ['browdownleft', 'browdownright', 'angry'],
+      sad: ['browinnerup', 'sad', 'sorrow'],
+    };
+    const setMorph = (keys, value) => {
+      for (const mesh of morphMeshes) {
+        for (const [name, idx] of Object.entries(mesh.morphTargetDictionary)) {
+          if (keys.includes(name.toLowerCase())) {
+            mesh.morphTargetInfluences[idx] += (value - mesh.morphTargetInfluences[idx]) * 0.25;
+          }
+        }
+      }
+    };
+    (async () => {
+      try {
+        const res = await fetch(`${import.meta.env.BASE_URL}models/companion.glb`);
+        if (!res.ok) return;
+        const buf = await res.arrayBuffer();
+        // A dev server may answer 200 with index.html for unknown paths; check the glTF magic bytes.
+        if (new TextDecoder().decode(buf.slice(0, 4)) !== 'glTF') return;
+        const gltf = await new GLTFLoader().parseAsync(buf, '');
+        if (disposed) return;
+        model = gltf.scene;
+        const box = new THREE.Box3().setFromObject(model);
+        const size = box.getSize(new THREE.Vector3());
+        model.scale.setScalar(3.1 / (size.y || 1));
+        box.setFromObject(model);
+        const center = box.getCenter(new THREE.Vector3());
+        model.position.set(-center.x, -1.42 - box.min.y, -center.z);
+        model.traverse((o) => {
+          if (o.isMesh) {
+            o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+            if (o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
+          }
+          if (!headBone && o.isBone && /head/i.test(o.name) && !/top|end|front/i.test(o.name)) headBone = o;
+        });
+        if (headBone) {
+          headBase = headBone.quaternion.clone();
+          headAnimated = gltf.animations.some((c) => c.tracks.some((t) => t.name.startsWith(headBone.name + '.')));
+        }
+        actor.add(model);
+        proc.visible = false;
+        if (gltf.animations.length) {
+          mixer = new THREE.AnimationMixer(model);
+          gltf.animations.forEach((c) => { clipByName[c.name.toLowerCase()] = c; });
+          const idle = gltf.animations.find((c) => /idle|breath|stand|loop/i.test(c.name)) || gltf.animations[0];
+          idleAction = mixer.clipAction(idle);
+          idleAction.play();
+          currentAction = idleAction;
+        }
+        onModelLoadRef.current?.(true);
+      } catch (err) {
+        console.warn('companion.glb could not be used; keeping the built-in avatar.', err);
+      }
+    })();
+
+    const playGesture = (type) => {
+      if (!mixer) return;
+      const clip = Object.entries(clipByName).find(([n]) => n.includes(type))?.[1];
+      if (!clip) return;
+      const next = mixer.clipAction(clip);
+      next.reset().setLoop(THREE.LoopOnce, 1);
+      next.clampWhenFinished = true;
+      currentAction?.fadeOut(0.25);
+      next.fadeIn(0.25).play();
+      currentAction = next;
+      const back = () => { mixer.removeEventListener('finished', back); next.fadeOut(0.3); idleAction?.reset().fadeIn(0.3).play(); currentAction = idleAction; };
+      mixer.addEventListener('finished', back);
+    };
+
     // ---- Sizing / input ----
     const resize = () => {
       const w = Math.max(container.clientWidth, 1);
@@ -284,8 +374,8 @@ export default function Avatar3D({
       } else if (m === 'Excited') {
         bounce = Math.abs(Math.sin(t * 5)) * 0.05;
       }
-      group.position.y = bounce;
-      lerp(group.rotation, 'z', sway, 0.12);
+      actor.position.y = bounce;
+      lerp(actor.rotation, 'z', sway, 0.12);
 
       // Arm targets: [leftZ, rightZ, leftX, rightX]
       let az = [-0.16, 0.16], ax = [0, 0];
@@ -311,7 +401,7 @@ export default function Avatar3D({
       lerp(head.rotation, 'y', targetYaw, 0.12);
       lerp(head.rotation, 'x', targetPitch, 0.1);
       lerp(head.rotation, 'z', targetRoll + Math.sin(t * 0.8) * 0.012, 0.1);
-      lerp(group.rotation, 'y', pose ? 0 : spin, act === 'dance' ? 0.1 : 0.025);
+      lerp(actor.rotation, 'y', pose ? 0 : spin, act === 'dance' ? 0.1 : 0.025);
       crown.rotation.y = Math.sin(t) * 0.18;
       ring2.rotation.z = t * 0.4;
       glow.material.opacity = 0.2 + Math.sin(t * 2) * 0.04;
@@ -342,11 +432,30 @@ export default function Avatar3D({
       mouth.scale.set(mx, my, 0.025);
       mouth.position.y = mxy;
 
+      // Custom GLB: animations, head follow and facial morph targets
+      if (model) {
+        const dt = Math.min((now - lastFrame) / 1000, 0.1);
+        lastFrame = now;
+        if (a && a.start !== lastActionStart) { lastActionStart = a.start; playGesture(a.type); }
+        mixer?.update(dt);
+        if (headBone) {
+          if (!headAnimated) headBone.quaternion.copy(headBase);
+          headBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(head.rotation));
+        }
+        const happyish = m === 'Happy' || m === 'Excited' || m === 'Shy';
+        setMorph(MORPH.smile, happyish ? 0.7 : 0);
+        setMorph(MORPH.angry, m === 'Angry' ? 0.8 : 0);
+        setMorph(MORPH.sad, m === 'Sad' ? 0.8 : 0);
+        setMorph(MORPH.blink, blink < 1 ? 1 : 0);
+        setMorph(MORPH.jaw, sp ? Math.abs(Math.sin(t * 14)) * 0.6 : (m === 'Excited' ? 0.25 : 0));
+      }
+
       renderer.render(scene, camera);
     };
     animate();
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       container.removeEventListener('pointermove', onPointer);

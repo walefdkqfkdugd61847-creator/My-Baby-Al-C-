@@ -12,6 +12,7 @@ import { Toasts, Sheet } from './components/Overlays.jsx';
 import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet } from './components/Sheets.jsx';
 import { usePersisted, uid, clamp } from './lib/store.js';
 import { useSpeech } from './lib/useSpeech.js';
+import { checkAI, askAI } from './lib/ai.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
@@ -45,7 +46,11 @@ export default function App() {
   const [chatUi, setChatUi] = useState({ min: false, max: false, closed: false });
   const [notifs, setNotifs] = useState(NOTIFS);
   const [toasts, setToasts] = useState([]);
+  const [aiOn, setAiOn] = useState(false);
   const timers = useRef([]);
+  const messagesRef = useRef(messages);
+  const aiWarned = useRef(false);
+  useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   const lang = settings.lang.startsWith('ar') ? 'ar' : 'en';
 
@@ -105,7 +110,25 @@ export default function App() {
       const nm = facts.find((f) => f.key === 'name');
       if (nm) setSettings((s) => ({ ...s, name: nm.value }));
     }
-    respondLater(reply(text, { name: facts.find((f) => f.key === 'name')?.value || settings.name }));
+    const name = facts.find((f) => f.key === 'name')?.value || settings.name;
+    const local = () => reply(text, { name });
+    if (!aiOn) { respondLater(local()); return; }
+
+    setTyping(true);
+    askAI({
+      messages: [...messagesRef.current, { from: 'user', text }],
+      name,
+      memory: [...memory.map((m) => m.text), ...facts.map((f) => f.text)],
+    })
+      .then((r) => { setTyping(false); pushAvatar({ ...r, xp: 6 }); })
+      .catch(() => {
+        setTyping(false);
+        pushAvatar(local());
+        if (!aiWarned.current) {
+          aiWarned.current = true;
+          toast('AI is offline', 'Using the built-in phrases for now.', 'warn');
+        }
+      });
   }
 
   const quick = (kind) => respondLater(actionReply(kind, { name: settings.name, lang }));
@@ -125,6 +148,16 @@ export default function App() {
     speech.cancelSpeak();
     if (speech.listening) speech.stop(); else speech.start();
   };
+  useEffect(() => {
+    let alive = true;
+    checkAI().then((ok) => {
+      if (!alive) return;
+      setAiOn(ok);
+      if (ok) toast('Claude is connected', 'She can now chat about anything ♡', '', 5000);
+    });
+    return () => { alive = false; };
+  }, [toast]);
+
   useEffect(() => {
     if (speech.error) toast('Voice problem', speech.error, 'warn');
   }, [speech.error, toast]);
@@ -190,6 +223,7 @@ export default function App() {
               action={action}
               hairColor={settings.hair}
               outfitColor={settings.outfit}
+              onModelLoad={() => toast('Custom avatar loaded', 'Using models/companion.glb')}
             />
 
             <div className={`cam-pop ${cameraOpen ? 'open' : ''}`}>
@@ -232,7 +266,7 @@ export default function App() {
             />
           )}
           {sheet === 'Emotions' && <EmotionsSheet mood={mood} onPick={(n) => { pickMood(n); setSheet(null); }} />}
-          {sheet === 'About' && <AboutSheet />}
+          {sheet === 'About' && <AboutSheet aiOn={aiOn} />}
         </Sheet>
       )}
     </div>
