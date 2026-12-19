@@ -1,4 +1,4 @@
-# My Baby AI — v0.7.0
+# My Baby AI — v0.8.0
 
 Neon virtual-companion dashboard: 3D avatar, chat, mood, reactions, voice and an optional face-tracking camera.
 
@@ -20,9 +20,18 @@ Default model `claude-sonnet-5-5` (override with `MBA_MODEL`). Your messages are
 For a public deployment add authentication and stronger rate limiting first — the included guard is only 30 req/min/IP.
 
 ### Your own 3D character
-Drop a `.glb` at `public/models/companion.glb` (see `public/models/README.txt`). It is scaled and placed on the
-platform automatically, plays Idle/gesture clips if present, follows your face via a "Head" bone and uses
-ARKit/VRM-style morph targets for smile, blink and lip-sync. Without it, the built-in avatar is used.
+Open **Customization → My character model** and choose your file(s). It stays in your browser (IndexedDB) and is never
+uploaded. Or drop it in `public/models/` as `companion.vrm`, `.glb`, `.fbx` or `.obj` (+ `companion.mtl` and textures).
+
+| Format | What works |
+|---|---|
+| **VRM** (VRoid Studio) | Everything: expressions (happy/sad/angry/relaxed), blinking, lip movement, head follow, arm gestures (heart, hug, kiss, dance) |
+| **GLB / glTF** | Animation clips (name them Idle, dance, hug, kiss, heart, gift), head follow (bone named "Head"), ARKit-style morph targets |
+| **FBX** | Animation clips and head follow if present (not tested with a real file yet) |
+| **OBJ** (+ MTL + textures) | Static mesh: she sways, bounces and turns as one piece. No arms/legs/face animation |
+
+The model is auto-scaled to stand on the platform. If the file is invalid you get a message and the built-in avatar stays.
+Check the licence of any model you download before using it.
 
 ## Features
 - UI matching the design mock: sidebar, mood score, quick actions, chat window, reactions, voice dock, notifications.
