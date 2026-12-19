@@ -1,6 +1,7 @@
 import FaceIcon from './FaceIcon.jsx';
 import { MODEL_ACCEPT } from '../lib/modelLoader.js';
 import { MOODS } from '../lib/brain.js';
+import { OUTFITS, ACHIEVEMENTS } from '../lib/progress.js';
 
 export const HAIR_COLORS = ['#17101f', '#4a2a1a', '#7a3b2e', '#c9a063', '#7a2bd6', '#d63a9a'];
 export const OUTFIT_COLORS = ['#1c1426', '#3a1d6e', '#6a2bd6', '#c02a8c', '#1f6b8a', '#2c2c34'];
@@ -30,7 +31,7 @@ const KIND_NOTE = {
   obj: 'OBJ: a static mesh (no skeleton), so she sways, bounces and turns as one piece.',
 };
 
-export function CustomizeSheet({ settings, setSettings, modelInfo, hasSaved, onPickModel, onRemoveModel }) {
+export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, hasSaved, onPickModel, onRemoveModel }) {
   return (
     <>
       <h4>My character model</h4>
@@ -54,6 +55,25 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, hasSaved, onP
 
       <h4>Hair color</h4>
       <Swatches label="Hair color" colors={HAIR_COLORS} value={settings.hair} onPick={(hair) => setSettings((s) => ({ ...s, hair }))} />
+      <h4>Outfits</h4>
+      <div className="outfits">
+        {OUTFITS.map((o) => {
+          const locked = level < o.level;
+          return (
+            <button
+              key={o.id}
+              disabled={locked}
+              className={settings.outfit === o.color ? 'on' : ''}
+              onClick={() => setSettings((st) => ({ ...st, outfit: o.color }))}
+              aria-label={locked ? `${o.name}, unlocks at level ${o.level}` : o.name}
+            >
+              <i style={{ background: o.color }} />
+              <span>{o.name}</span>
+              <small>{locked ? `🔒 Level ${o.level}` : 'Unlocked'}</small>
+            </button>
+          );
+        })}
+      </div>
       <h4>Outfit color</h4>
       <Swatches label="Outfit color" colors={OUTFIT_COLORS} value={settings.outfit} onPick={(outfit) => setSettings((s) => ({ ...s, outfit }))} />
       <p className="hint">Hair and outfit colours apply to the built-in character only.</p>
@@ -85,19 +105,41 @@ export function SettingsSheet({ settings, setSettings, onReset }) {
   );
 }
 
-export function MemorySheet({ memory, onForget, onClear }) {
-  if (!memory.length) {
-    return <p className="hint">She hasn't learned anything yet. Try telling her “my name is …” or “I like …”.</p>;
-  }
+export function MemorySheet({ memory, summary, stats, level, onForget, onClear, onClearSummary }) {
+  const done = new Set(stats.done);
   return (
     <>
-      <ul className="memory">
-        {memory.map((m) => (
-          <li key={m.key}><span>💜 {m.text}</span><button onClick={() => onForget(m.key)} aria-label={`Forget: ${m.text}`}>Forget</button></li>
+      <div className="streak">
+        <b>🔥 {stats.streak}</b><span>day streak</span>
+        <b>🏆 {stats.best}</b><span>best</span>
+        <b>💬 {stats.sent}</b><span>messages</span>
+      </div>
+      <h4>Achievements ({done.size}/{ACHIEVEMENTS.length})</h4>
+      <ul className="ach">
+        {ACHIEVEMENTS.map((a) => (
+          <li key={a.id} className={done.has(a.id) ? 'on' : ''}>
+            <span>{done.has(a.id) ? a.icon : '🔒'}</span>
+            <div><b>{a.title}</b><small>{a.desc}</small></div>
+          </li>
         ))}
       </ul>
-      <button className="danger" onClick={onClear}>Forget everything</button>
-      <p className="hint">Memories are stored only in this browser.</p>
+      <h4>What she remembers</h4>
+      {!memory.length && <p className="hint">She hasn't learned any facts yet. Try telling her “my name is …” or “I like …”.</p>}
+      {memory.length > 0 && (
+        <>
+          <ul className="memory">
+            {memory.map((m) => (
+              <li key={m.key}><span>💜 {m.text}</span><button onClick={() => onForget(m.key)} aria-label={`Forget: ${m.text}`}>Forget</button></li>
+            ))}
+          </ul>
+          <button className="danger" onClick={onClear}>Forget all facts</button>
+        </>
+      )}
+      <h4>Our story so far</h4>
+      {summary
+        ? (<><p className="summary">{summary}</p><button className="link-btn" onClick={onClearSummary}>Forget the story</button></>)
+        : <p className="hint">Once you have chatted for a while, Claude writes a short summary of your older conversations here so she keeps remembering them. (Needs the Claude server.)</p>}
+      <p className="hint">Everything is stored only in this browser. Level {level}.</p>
     </>
   );
 }
@@ -119,7 +161,7 @@ export function EmotionsSheet({ mood, onPick }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v0.7.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v1.0.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
