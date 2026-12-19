@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
 
 export const MODEL_ACCEPT = '.vrm,.glb,.gltf,.fbx,.obj,.mtl,.bin,.png,.jpg,.jpeg,.webp';
@@ -37,6 +38,7 @@ export async function loadModelEntries(entries) {
 
     if (type === 'vrm' || type === 'glb' || type === 'gltf') {
       const loader = new GLTFLoader(manager);
+      loader.setMeshoptDecoder(MeshoptDecoder); // lets you load GLBs compressed with gltf-transform --meshopt
       loader.register((parser) => new VRMLoaderPlugin(parser));
       const gltf = await loader.parseAsync(type === 'gltf' ? decode(main.data) : main.data, '');
       const vrm = gltf.userData.vrm || null;

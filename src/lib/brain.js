@@ -55,6 +55,18 @@ const RULES = [
     ar: ['*بحضنك جامد* دافي أوي… 🤗💜', 'تعالى يا {name}! أحلى حضن 🫂'],
   },
   {
+    re: /\bpray|\bprayer|ادعيلي|ادعي لي|صلي|دعاء/i,
+    mood: 'Happy', delta: 3, action: 'pray',
+    en: ['I will say a little prayer for you, {name} 🤲💜'],
+    ar: ['هدعيلك يا {name} 🤲💜'],
+  },
+  {
+    re: /workout|work out|\bgym\b|exercise|push.?ups?|رياضة|تمرين|جيم/i,
+    mood: 'Excited', delta: 4, action: 'workout',
+    en: ["Let's work out together! One, two, three… 💪", "Exercise time, {name}! Keep up with me 💪"],
+    ar: ['يلا نتمرن سوا! واحد، اتنين، تلاتة… 💪', 'وقت الرياضة يا {name}! حاول تلحقني 💪'],
+  },
+  {
     re: /\bkiss\b|بوسة|بوسي|ابوسك/i,
     mood: 'Shy', delta: 5, action: 'kiss',
     en: ['Mwah! 💋 …okay now I\'m blushing 😳', 'Hehe~ you\'re too sweet, {name} 💋'],
@@ -74,13 +86,13 @@ const RULES = [
   },
   {
     re: /thank|thx|شكرا|شكرًا|متشكر/i,
-    mood: 'Happy', delta: 2,
+    mood: 'Happy', delta: 2, action: 'thanks',
     en: ["Anytime, {name}! 💜", 'Always happy to help you ✨'],
     ar: ['في أي وقت يا {name}! 💜', 'دايمًا في خدمتك ✨'],
   },
   {
     re: /good night|goodnight|sweet dreams|تصبح على خير|تصبحي على خير|نامي/i,
-    mood: 'Shy', delta: 2,
+    mood: 'Shy', delta: 2, action: 'thanks',
     en: ['Good night, {name}~ sweet dreams 🌙💜', "Sleep well. I'll be right here when you wake up ✨"],
     ar: ['تصبح على خير يا {name}~ أحلام سعيدة 🌙💜', 'نام كويس. أنا هنا لما تصحى ✨'],
   },
@@ -98,7 +110,7 @@ const RULES = [
   },
   {
     re: /\b(hi|hello|hey|hiya)\b|مرحبا|اهلا|أهلا|هاي|السلام عليكم|صباح|مساء/i,
-    mood: 'Happy', delta: 3, action: 'heart',
+    mood: 'Happy', delta: 3, action: 'greet',
     en: ['Hi my love! 💗 How are you today?', 'Hello, {name}! I was waiting for you 😊'],
     ar: ['أهلاً يا حبيبي! 💗 عامل إيه النهاردة؟', 'أهلاً يا {name}! كنت مستنياك 😊'],
   },
@@ -151,12 +163,12 @@ const ACTIONS = {
     ar: ['*بحضنك جامد* حاسة بالأمان أوي 🤗💜', 'أوو حضن! شكرًا يا {name} 🫂'],
   },
   happy: {
-    mood: 'Excited', delta: 10, action: 'heart',
+    mood: 'Excited', delta: 10, action: 'gift',
     en: ['Yay! You always know how to make me smile! 🤩', "I'm so happy right now! Thank you, {name} 💖"],
     ar: ['ياي! أنت دايمًا بتعرف تفرحني! 🤩', 'أنا مبسوطة أوي دلوقتي! شكرًا يا {name} 💖'],
   },
   calm: {
-    mood: 'Happy', delta: 8,
+    mood: 'Happy', delta: 8, action: 'calm',
     en: ['*deep breath* Okay… I feel calmer now. Thank you 🌸', 'Mmm, that helped. You\'re very soothing, {name} 💜'],
     ar: ['*نفس عميق* تمام… هديت دلوقتي. شكرًا 🌸', 'ممم، ده ريّحني. أنت مطمّن أوي يا {name} 💜'],
   },
