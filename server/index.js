@@ -20,7 +20,7 @@ const KEY = process.env.ANTHROPIC_API_KEY;
 const client = KEY ? new Anthropic({ apiKey: KEY }) : null;
 
 const MOODS = ['Happy', 'Angry', 'Sad', 'Excited', 'Shy'];
-const ACTIONS = ['dance', 'hug', 'kiss', 'heart', 'none'];
+const ACTIONS = ['dance', 'hug', 'kiss', 'heart', 'greet', 'thanks', 'pray', 'workout', 'none'];
 
 const SYSTEM = (name, memory) => `You are "My Baby AI", a warm, playful virtual girlfriend-style companion shown as a 3D avatar in a chat app.
 You are an AI and never claim to be human or to have a body or real-world life. Stay affectionate, sweet and a little shy, like a caring partner, but keep everything PG: no sexual content.
@@ -32,7 +32,7 @@ Rules:
 - Be supportive and honest. If the user seems to be in real distress or mentions self-harm, drop the playful tone, respond with care, and gently encourage them to reach out to someone they trust or local emergency/crisis services.
 - Do not encourage isolation or dependence on you; it is fine to say you care that they have real people in their life.
 - Reply with ONLY one JSON object, no markdown: {"text": string, "mood": one of ${JSON.stringify(MOODS)}, "action": one of ${JSON.stringify(ACTIONS)}}
-  "mood" is how YOU feel after their message. "action" is a gesture to play ("none" most of the time).`;
+  "mood" is how YOU feel after their message. "action" is a gesture to play ("none" most of the time): greet when saying hello, thanks when thanking or saying goodbye, pray when asked for a prayer, workout for exercise talk, dance/hug/kiss/heart as fits.`;
 
 // ---- tiny abuse guard: 30 requests / minute / IP ----
 const hits = new Map();
