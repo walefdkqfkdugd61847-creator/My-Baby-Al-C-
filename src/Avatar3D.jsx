@@ -413,6 +413,7 @@ export default function Avatar3D({
 
     // ---- Custom model (VRM / GLB / FBX / OBJ) -------------------------------
     // Loaded by the effect further down; this part knows how to show / animate / remove it.
+    const headDelta = new THREE.Quaternion();
     let model = null, vrm = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
     let idleAction = null, currentAction = null, lastActionStart = 0, lastFrame = performance.now();
     let clipList = [], holding = false, lastMood = null;
@@ -451,7 +452,7 @@ export default function Avatar3D({
           mm.dispose?.();
         });
       });
-      model = vrm = mixer = headBone = headBase = idleAction = currentAction = null;
+      model = vrm = mixer = headBone = headBase = idleAction = currentAction = null; headDelta.identity();
       clipList = []; holding = false; lastMood = null; container.dataset.clip = '';
       headAnimated = false;
       morphMeshes.length = 0;
@@ -671,6 +672,8 @@ export default function Avatar3D({
         lastFrame = now;
         if (mixer && m !== lastMood) { lastMood = m; playMood(m); }
         if (a && a.start !== lastActionStart) { lastActionStart = a.start; playGesture(a.type); }
+        // undo last frame's head offset so it never accumulates on top of an animated head
+        if (headBone && headDelta) headBone.quaternion.multiply(headDelta.clone().invert());
         mixer?.update(dt);
         const joy = m === 'Happy' || m === 'Excited' || act === 'hug' || act === 'kiss' || act === 'gift' || act === 'heart';
 
@@ -701,7 +704,12 @@ export default function Avatar3D({
         } else {
           if (headBone) {
             if (!headAnimated) headBone.quaternion.copy(headBase);
-            headBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(head.rotation));
+            headDelta.setFromEuler(head.rotation);
+            headDelta.x = THREE.MathUtils.clamp(headDelta.x, -0.25, 0.25); // keep the follow motion small
+            headDelta.y = THREE.MathUtils.clamp(headDelta.y, -0.25, 0.25);
+            headDelta.z = THREE.MathUtils.clamp(headDelta.z, -0.25, 0.25);
+            headDelta.normalize();
+            headBone.quaternion.multiply(headDelta);
           }
           setMorph(MORPH.smile, joy || m === 'Shy' ? 0.7 : 0);
           setMorph(MORPH.angry, m === 'Angry' ? 0.8 : 0);
