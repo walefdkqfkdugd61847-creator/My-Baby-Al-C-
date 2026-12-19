@@ -52,3 +52,9 @@ Greeting→hello, Bow→thanks/goodnight, Clapping→"Make Her Happy"/gift, Inte
 Pushup→workout, Pray→prayer, Meditate→"Calm Her", Kneeling_Tired→held while mood is Sad, Insult→Angry mood.
 Name a clip `Idle` for a looping idle; without one she rests in the model's own pose. Root motion is locked so she stays on the platform.
 Meshopt-compressed GLBs are supported (`gltf-transform optimize --compress meshopt`).
+
+## v1.0.0
+- Quick-action buttons, mood reactions and gifts are answered by Claude when connected (local phrases are the fallback).
+- Long-term memory: older chat is folded into a short summary by Claude (`/api/summarize`) and sent with each request. See Memory sheet → "Our story so far".
+- Daily streak, 8 achievements, 6 outfits unlocked by level (Customization → Outfits). All stored on this device.
+- Not yet tested against the real Anthropic API (only a fake upstream).
