@@ -12,11 +12,11 @@ export async function checkAI() {
   }
 }
 
-export async function askAI({ messages, name, memory }) {
+export async function askAI({ messages, name, memory, summary, event }) {
   const r = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, name, memory }),
+    body: JSON.stringify({ messages, name, memory, summary, event }),
     signal: AbortSignal.timeout(25000),
   });
   if (!r.ok) {
@@ -25,4 +25,15 @@ export async function askAI({ messages, name, memory }) {
   }
   const j = await r.json();
   return { text: j.text, mood: j.mood, action: j.action, delta: j.mood ? 3 : 1 };
+}
+
+export async function summarizeAI({ messages, summary }) {
+  const r = await fetch('/api/summarize', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages, summary }),
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) throw new Error(`summary failed (${r.status})`);
+  return (await r.json()).summary;
 }
