@@ -49,6 +49,7 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, hasSaved, onP
         The file stays on this device (saved in your browser) and is never uploaded.
       </p>
       {modelInfo.kind && <p className="status ok">Loaded ✓ {KIND_NOTE[modelInfo.kind]}</p>}
+      {modelInfo.clips?.length > 0 && <p className="hint">Animations ({modelInfo.clips.length}): {modelInfo.clips.join(', ')}</p>}
       {modelInfo.error && <p className="status bad">Couldn't load it: {modelInfo.error}</p>}
 
       <h4>Hair color</h4>
