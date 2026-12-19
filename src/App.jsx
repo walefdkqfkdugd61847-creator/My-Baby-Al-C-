@@ -183,6 +183,7 @@ export default function App() {
 
   const pickModel = async (fileList) => {
     if (!fileList?.length) return;
+    toast('Loading your character…', 'Large files can take several seconds.', '', 6000);
     const entries = await filesToEntries(fileList);
     setModelInfo({ kind: null, error: '' });
     setModelEntries(entries);
@@ -244,7 +245,7 @@ export default function App() {
               hairColor={settings.hair}
               outfitColor={settings.outfit}
               modelEntries={modelEntries}
-              onModelLoad={(kind) => { setModelInfo({ kind, error: '' }); toast('Custom avatar loaded', `Format: ${kind.toUpperCase()}`); }}
+              onModelLoad={(kind, info) => { setModelInfo({ kind, clips: info?.clips || [], error: '' }); toast('Custom avatar loaded', `Format: ${kind.toUpperCase()}${info?.clips?.length ? ` · ${info.clips.length} animations` : ''}`); }}
               onModelError={(error) => { setModelInfo({ kind: null, error }); toast('Model problem', error, 'warn', 8000); }}
             />
 

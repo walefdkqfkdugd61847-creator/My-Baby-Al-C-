@@ -1,9 +1,12 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { loadModelEntries, loadDefaultModel } from './lib/modelLoader.js';
+import { pickClip, lockRootMotion, normClipName, HOLD_MOODS } from './lib/clipMap.js';
 
 // How long each gesture lasts (ms).
-const ACTION_MS = { dance: 5200, hug: 3400, kiss: 2800, heart: 3200, gift: 2800 };
+const ACTION_MS = { dance: 5200, hug: 3400, kiss: 2800, heart: 3200, gift: 2800, greet: 3000, thanks: 2800, pray: 4000, workout: 4500, calm: 5000 };
+// Gestures the built-in / VRM avatars have no dedicated pose for borrow a similar one.
+const ACT_ALIAS = { greet: 'heart', thanks: 'heart', pray: 'heart', calm: 'heart', workout: 'dance' };
 
 // Arm poses for VRM characters (normalized rig, T-pose rest; model faces +Z).
 // Each entry is [x, y, z] Euler radians for upper/lower arm on the left (l) and right (r) side.
@@ -70,19 +73,18 @@ export default function Avatar3D({
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMapping = THREE.NoToneMapping;
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xf0e4ff, 0x251038, 1.4));
-    const key = new THREE.DirectionalLight(0xfff4f0, 2.3);
+    scene.add(new THREE.HemisphereLight(0xe9dcff, 0x3a2058, 1.0));
+    const key = new THREE.DirectionalLight(0xfff2ec, 1.5);
     key.position.set(3, 5, 5);
     key.castShadow = true;
     scene.add(key);
     const rim = new THREE.PointLight(0xc044ff, 14, 12);
     rim.position.set(-3, 2, -2);
     scene.add(rim);
-    const pink = new THREE.PointLight(0xff55ca, 4, 8);
+    const pink = new THREE.PointLight(0xff55ca, 1.5, 8);
     pink.position.set(3, 1, 2);
     scene.add(pink);
     const under = new THREE.PointLight(0xb23cff, 6, 6);
@@ -96,50 +98,138 @@ export default function Avatar3D({
     const proc = new THREE.Group(); // the built-in procedural avatar
     actor.add(proc);
 
+    // ---- Materials ----------------------------------------------------------
+    // The character uses toon (cel) shading with a 3-step ramp and coloured outlines;
+    // the stage props (platform, teddy) keep ordinary lit materials.
+    const ramp = new THREE.DataTexture(new Uint8Array([95, 95, 105, 255, 178, 176, 190, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
+    ramp.minFilter = THREE.NearestFilter;
+    ramp.magFilter = THREE.NearestFilter;
+    ramp.needsUpdate = true;
     const mat = (color, roughness = 0.72, metalness = 0) =>
       new THREE.MeshStandardMaterial({ color, roughness, metalness });
-    const skin = mat(0xffd0c9);
-    const hair = mat(hairColor, 0.42);
-    const hairGlow = mat(hairColor, 0.48);
+    const toon = (color) => new THREE.MeshToonMaterial({ color, gradientMap: ramp });
+    const skin = toon(0xf0bfb2);
+    const hair = toon(hairColor);
+    const hairGlow = toon(hairColor);
     hairGlow.color.offsetHSL(0, 0, 0.07);
-    const hoodie = mat(outfitColor, 0.8);
-    const trim = mat(0xd99cff, 0.35, 0.35);
-    const white = mat(0xf8eaff, 0.45);
-    const dark = mat(0x100b18, 0.65);
+    const hoodie = toon(outfitColor);
+    const hoodieDark = toon(0x0f0a17);
+    const lilac = toon(0xd9a8ff);
+    const white = toon(0xf8f0ff);
+    const pants = toon(0x2a2040);
+    const dark = mat(0x100b18, 0.65); // teddy eyes/nose
     matsRef.current = { hair, hairGlow, hoodie };
 
-    function sphere(parent, material, position, scale, segments = 32) {
+    const LINE = { cloth: 0x7a4bc0, skin: 0x9c5468, hair: 0x6a46a8 };
+    function inflate(mesh, th, color) {
+      const g = mesh.geometry.clone();
+      const pos = g.attributes.position, nor = g.attributes.normal;
+      for (let i = 0; i < pos.count; i++) {
+        pos.setXYZ(i, pos.getX(i) + nor.getX(i) * th, pos.getY(i) + nor.getY(i) * th, pos.getZ(i) + nor.getZ(i) * th);
+      }
+      const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, side: THREE.BackSide }));
+      mesh.add(o);
+      return o;
+    }
+    function sphere(parent, material, position, scale, segments = 32, line = null) {
       const mesh = new THREE.Mesh(new THREE.SphereGeometry(1, segments, 24), material);
       mesh.position.set(...position);
       mesh.scale.set(...scale);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       parent.add(mesh);
+      if (line) inflate(mesh, line[0], line[1]);
       return mesh;
     }
-    function box(parent, material, position, size) {
+    function box(parent, material, position, size, line = null) {
       const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
       mesh.position.set(...position);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       parent.add(mesh);
+      if (line) inflate(mesh, line[0], line[1]);
       return mesh;
     }
+    function capsule(parent, material, position, radius, length, line = null) {
+      const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(radius, length, 6, 16), material);
+      mesh.position.set(...position);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      if (line) inflate(mesh, line[0], line[1]);
+      return mesh;
+    }
+    // A tapering hair lock: a tube along a curve whose radius shrinks from r0 to r1.
+    function strand(parent, material, points, r0, r1, line = 0.012, seg = 26, radial = 10) {
+      const curve = new THREE.CatmullRomCurve3(points.map((q) => new THREE.Vector3(...q)));
+      const g = new THREE.TubeGeometry(curve, seg, r0, radial, false);
+      const pos = g.attributes.position;
+      const ring = radial + 1;
+      for (let i = 0; i <= seg; i++) {
+        const c = curve.getPointAt(i / seg);
+        const f = THREE.MathUtils.lerp(1, r1 / r0, Math.pow(i / seg, 0.75));
+        for (let j = 0; j < ring; j++) {
+          const k = i * ring + j;
+          pos.setXYZ(k, c.x + (pos.getX(k) - c.x) * f, c.y + (pos.getY(k) - c.y) * f, c.z + (pos.getZ(k) - c.z) * f);
+        }
+      }
+      const mesh = new THREE.Mesh(g, material);
+      mesh.castShadow = true;
+      parent.add(mesh);
+      if (line) inflate(mesh, line, LINE.hair);
+      return mesh;
+    }
+    const canvasTex = (w, h, draw) => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      draw(c.getContext('2d'), w, h);
+      const t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      return t;
+    };
 
     // ---- Legs, cargo pants and chunky sneakers ----
-    for (const x of [-0.29, 0.29]) {
-      const leg = box(proc, dark, [x, -0.82, 0], [0.3, 0.84, 0.32]);
-      leg.rotation.z = x < 0 ? -0.035 : 0.035;
-      box(proc, dark, [x * 1.28, -0.78, 0.05], [0.07, 0.26, 0.3]); // cargo pocket
-      box(proc, white, [x, -1.28, 0.12], [0.44, 0.2, 0.58]);
-      box(proc, trim, [x, -1.17, 0.13], [0.38, 0.035, 0.45]);
+    for (const x of [-0.27, 0.27]) {
+      const leg = capsule(proc, pants, [x, -0.84, 0], 0.16, 0.62, [0.02, LINE.cloth]);
+      leg.rotation.z = x < 0 ? -0.03 : 0.03;
+      box(proc, hoodieDark, [x * 1.5, -0.76, 0.06], [0.08, 0.26, 0.26], [0.012, LINE.cloth]); // cargo pocket
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.045, 8, 20), hoodieDark);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.set(x, -1.19, 0);
+      proc.add(cuff);
+      sphere(proc, white, [x, -1.3, 0.14], [0.22, 0.14, 0.32], 24, [0.03, LINE.cloth]);
+      box(proc, lilac, [x, -1.4, 0.1], [0.42, 0.06, 0.62]);
     }
 
     // ---- Oversized hoodie ----
-    const torso = sphere(proc, hoodie, [0, -0.08, 0], [0.67, 0.78, 0.42]);
+    const torso = sphere(proc, hoodie, [0, -0.08, 0], [0.67, 0.78, 0.42], 32, [0.035, LINE.cloth]);
     torso.rotation.z = -0.02;
-    sphere(proc, mat(0x8f5bb8, 0.5, 0.2), [0, -0.1, 0.405], [0.1, 0.085, 0.02]); // chest logo
-    sphere(proc, hairGlow, [0, 0.77, -0.11], [0.73, 0.78, 0.55]); // hood behind head
+    sphere(proc, hoodie, [0, 0.6, -0.15], [0.56, 0.34, 0.4], 24, [0.03, LINE.cloth]); // hood bunched behind the neck
+    const hoodRing = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.1, 10, 28), hoodie);
+    hoodRing.rotation.x = Math.PI / 2;
+    hoodRing.position.set(0, 0.5, 0.0);
+    proc.add(hoodRing);
+    sphere(proc, hoodieDark, [0, -0.36, 0.385], [0.36, 0.13, 0.06], 20); // kangaroo pocket
+    for (const x of [-0.1, 0.1]) { // drawstrings
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.34, 8), lilac);
+      cord.position.set(x, 0.28, 0.375);
+      cord.rotation.z = x * 0.4;
+      proc.add(cord);
+      sphere(proc, lilac, [x * 1.1, 0.1, 0.378], [0.026, 0.026, 0.026], 10);
+    }
+    const emblem = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.3, 0.26),
+      new THREE.MeshBasicMaterial({
+        transparent: true, depthWrite: false,
+        map: canvasTex(128, 112, (g) => { // neon crown
+          g.strokeStyle = '#ff7be8'; g.lineWidth = 9; g.lineJoin = 'round'; g.lineCap = 'round';
+          g.shadowColor = '#ff3fe0'; g.shadowBlur = 12;
+          g.beginPath(); g.moveTo(18, 92); g.lineTo(26, 36); g.lineTo(50, 66); g.lineTo(64, 26); g.lineTo(78, 66); g.lineTo(102, 36); g.lineTo(110, 92); g.closePath(); g.stroke();
+        }),
+      })
+    );
+    emblem.position.set(0, -0.06, 0.428);
+    proc.add(emblem);
 
     // ---- Arms: pivot at the shoulder so gestures are simple rotations ----
     const arms = [];
@@ -147,8 +237,13 @@ export default function Avatar3D({
       const arm = new THREE.Group();
       arm.position.set(side * 0.62, 0.32, 0.04);
       proc.add(arm);
-      sphere(arm, hoodie, [0, -0.31, 0], [0.2, 0.37, 0.21]);
-      sphere(arm, skin, [0, -0.68, 0.01], [0.15, 0.15, 0.15]);
+      capsule(arm, hoodie, [0, -0.36, 0], 0.17, 0.36, [0.025, LINE.cloth]);
+      const cuff = new THREE.Mesh(new THREE.TorusGeometry(0.165, 0.045, 8, 20), hoodieDark);
+      cuff.rotation.x = Math.PI / 2;
+      cuff.position.set(0, -0.68, 0);
+      arm.add(cuff);
+      sphere(arm, skin, [0, -0.78, 0.01], [0.14, 0.15, 0.14], 20, [0.025, LINE.skin]);
+      sphere(arm, skin, [side * 0.1, -0.74, 0.08], [0.05, 0.07, 0.05], 12);
       arms.push(arm);
     }
     const [armL, armR] = arms;
@@ -157,58 +252,114 @@ export default function Avatar3D({
     const head = new THREE.Group();
     head.position.set(0, 0.82, 0.12);
     proc.add(head);
-    sphere(head, skin, [0, 0, 0.08], [0.62, 0.67, 0.53], 40);
-    sphere(head, hair, [0, 0.36, -0.05], [0.7, 0.5, 0.6], 40);
+    const hr = { x: 0.6, y: 0.66, z: 0.52 }; // head ellipsoid radii (centre at z = 0.08)
+    sphere(head, skin, [0, 0, 0.08], [hr.x, hr.y, hr.z], 48, [0.03, LINE.skin]);
+    for (const side of [-1, 1]) sphere(head, skin, [side * 0.6, -0.04, 0.05], [0.06, 0.1, 0.07], 12); // ears
+    const surfaceZ = (x, y) => 0.08 + hr.z * Math.sqrt(Math.max(0.02, 1 - (x / hr.x) ** 2 - (y / hr.y) ** 2));
 
-    // Long wavy hair falling behind and beside the face
-    sphere(head, hair, [0, -0.55, -0.28], [0.7, 1.0, 0.3]);
-    for (const side of [-1, 1]) {
-      sphere(head, hair, [side * 0.55, -0.12, -0.02], [0.2, 0.66, 0.28]);
-      const lock = sphere(head, hairGlow, [side * 0.6, -0.72, 0.02], [0.16, 0.5, 0.22]);
-      lock.rotation.z = side * 0.12;
-      sphere(head, hairGlow, [side * 0.3, -0.93, -0.26], [0.2, 0.2, 0.2]);
+    // ---- Hair ----
+    sphere(head, hair, [0, 0.3, -0.1], [0.68, 0.56, 0.62], 40, [0.03, LINE.hair]); // cap
+    const hairBack = new THREE.Group(); // sways gently
+    head.add(hairBack);
+    sphere(hairBack, hair, [0, -0.5, -0.36], [0.62, 0.95, 0.24], 28, [0.03, LINE.hair]);
+    for (let i = 0; i < 7; i++) { // long strands behind the shoulders
+      const x = -0.54 + i * 0.18;
+      const wave = i % 2 ? 1 : -1;
+      strand(hairBack, i % 2 ? hairGlow : hair, [
+        [x, 0.4, -0.42], [x * 1.05 + 0.03 * wave, -0.1, -0.52], [x * 1.1 - 0.04 * wave, -0.7, -0.6], [x * 1.05 + 0.05 * wave, -1.25, -0.62], [x * 1.0, -1.55, -0.6],
+      ], 0.17, 0.05, 0.012);
     }
-    for (const [x, y, z, sx, sy, sz, rz] of [
-      [-0.34, 0.25, 0.42, 0.27, 0.34, 0.18, -0.35],
-      [-0.08, 0.3, 0.48, 0.25, 0.34, 0.18, -0.08],
-      [0.18, 0.27, 0.45, 0.27, 0.34, 0.18, 0.25],
-      [0.4, 0.16, 0.36, 0.22, 0.32, 0.17, 0.55],
-    ]) {
-      const bang = sphere(head, hairGlow, [x, y, z], [sx, sy, sz]);
-      bang.rotation.z = rz;
+    for (const side of [-1, 1]) { // locks framing the face
+      strand(head, hair, [
+        [side * 0.52, 0.42, 0.08], [side * 0.62, 0.05, 0.12], [side * 0.65 + side * 0.03, -0.45, 0.17], [side * 0.6, -0.95, 0.21], [side * 0.55, -1.4, 0.2],
+      ], 0.14, 0.03, 0.012);
+      strand(head, hairGlow, [
+        [side * 0.46, 0.45, 0.16], [side * 0.54, 0.0, 0.26], [side * 0.55 - side * 0.03, -0.5, 0.29], [side * 0.5, -1.0, 0.3],
+      ], 0.09, 0.025, 0.01);
     }
+    // Pointed bangs that follow the forehead
+    const bangX = [-0.5, -0.34, -0.17, 0, 0.17, 0.34, 0.5];
+    bangX.forEach((x, i) => {
+      const tipY = 0.27 - (i % 2) * 0.035 - Math.abs(x) * 0.12;
+      strand(head, i % 2 ? hairGlow : hair, [
+        [x * 0.95, 0.66, surfaceZ(x, 0.66) - 0.02],
+        [x * 1.02, 0.45, surfaceZ(x, 0.45) + 0.07],
+        [x * 1.04 + (x > 0 ? 0.03 : x < 0 ? -0.03 : 0), tipY, surfaceZ(x, tipY) + 0.07],
+      ], 0.11, 0.012, 0.01, 16);
+    });
+    const ahoge = strand(head, hairGlow, [[0.3, 0.55, 0.15], [0.34, 0.8, 0.2], [0.3, 0.98, 0.22], [0.2, 1.06, 0.22]], 0.035, 0.01, 0.008, 14, 8);
 
     // ---- Face ----
+    const EYE_Y = -0.02;
     const eyeMat = mat(0x32152f, 0.3);
-    const blush = mat(0xff91b8);
+    const eyeTex = canvasTex(256, 320, (g) => {
+      const eyeShape = () => { g.beginPath(); g.ellipse(128, 168, 100, 128, 0, 0, Math.PI * 2); };
+      g.fillStyle = '#ffffff'; eyeShape(); g.fill();
+      g.save(); eyeShape(); g.clip();
+      const iris = g.createLinearGradient(0, 60, 0, 296);
+      iris.addColorStop(0, '#2a0f5a'); iris.addColorStop(0.55, '#7a35e0'); iris.addColorStop(1, '#e2a2ff');
+      g.fillStyle = iris; g.beginPath(); g.ellipse(128, 182, 80, 112, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#14072a'; g.beginPath(); g.ellipse(128, 188, 34, 58, 0, 0, Math.PI * 2); g.fill();
+      g.fillStyle = 'rgba(20,7,42,.55)'; g.fillRect(0, 0, 256, 104); // lid shadow
+      g.fillStyle = '#ffffff';
+      g.beginPath(); g.ellipse(96, 140, 24, 28, 0, 0, Math.PI * 2); g.fill();
+      g.beginPath(); g.arc(160, 242, 11, 0, Math.PI * 2); g.fill();
+      g.restore();
+      g.strokeStyle = '#1a0a24'; g.lineCap = 'round';
+      g.lineWidth = 24; g.beginPath(); g.ellipse(128, 168, 100, 128, 0, Math.PI * 1.06, Math.PI * 1.94); g.stroke(); // upper lash line
+      g.lineWidth = 12; g.beginPath(); g.moveTo(36, 90); g.lineTo(8, 62); g.stroke(); // outer flick
+      g.lineWidth = 5; g.beginPath(); g.ellipse(128, 168, 100, 128, 0, Math.PI * 0.05, Math.PI * 0.95); g.stroke(); // lower lid
+    });
+    const blushTex = canvasTex(64, 40, (g, w, h) => {
+      const r = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      r.addColorStop(0, 'rgba(255,110,160,.75)'); r.addColorStop(1, 'rgba(255,110,160,0)');
+      g.fillStyle = r; g.fillRect(0, 0, w, h);
+    });
     const eyes = [];
-    const sparkles = [];
     const brows = [];
     const smileEyes = [];
-    for (const x of [-0.22, 0.22]) {
-      eyes.push(sphere(head, eyeMat, [x, -0.04, 0.565], [0.055, 0.085, 0.035], 20));
-      sparkles.push(sphere(head, white, [x - 0.012, -0.005, 0.596], [0.018, 0.025, 0.012], 12));
-      sphere(head, blush, [x * 1.55, -0.2, 0.51], [0.09, 0.045, 0.025], 16);
-      brows.push(sphere(head, hair, [x, 0.105, 0.55], [0.075, 0.018, 0.018], 16));
+    for (const side of [-1, 1]) { // side -1 = character's right eye as seen on screen left
+      const x = side * 0.22;
+      const eye = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.27, 0.34),
+        new THREE.MeshBasicMaterial({ map: eyeTex, transparent: true, side: THREE.DoubleSide, depthWrite: false })
+      );
+      eye.position.set(x, EYE_Y, 0.59);
+      eye.rotation.y = side * 0.3;
+      eye.scale.x = side; // mirror so the outer flick points outward
+      head.add(eye);
+      eyes.push(eye);
+
+      const blushPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(0.2, 0.12),
+        new THREE.MeshBasicMaterial({ map: blushTex, transparent: true, depthWrite: false })
+      );
+      blushPlane.position.set(side * 0.34, -0.2, 0.505);
+      blushPlane.rotation.y = side * 0.55;
+      head.add(blushPlane);
+
+      brows.push(sphere(head, hair, [x, 0.245, surfaceZ(x, 0.245) + 0.01], [0.085, 0.017, 0.017], 16));
       // "^ ^" happy eye: the top half of a thin torus
-      const arc = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.014, 8, 20, Math.PI), eyeMat);
-      arc.position.set(x, -0.065, 0.575);
+      const arc = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.017, 8, 24, Math.PI), eyeMat);
+      arc.position.set(x, -0.04, 0.585);
+      arc.rotation.y = side * 0.3;
       arc.visible = false;
       head.add(arc);
       smileEyes.push(arc);
     }
-    const mouth = sphere(head, mat(0xb0405f), [0, -0.22, 0.585], [0.06, 0.018, 0.025], 20);
+    sphere(head, mat(0xe79a8f, 0.6), [0, -0.13, 0.595], [0.018, 0.014, 0.014], 10); // nose
+    const mouth = sphere(head, mat(0xb0405f), [0, -0.24, 0.585], [0.06, 0.018, 0.025], 20);
 
     // ---- Crown ----
     const crown = new THREE.Group();
-    crown.position.set(0, 1.62, 0.08);
+    crown.position.set(0, 1.74, 0.08);
     proc.add(crown);
     const crownMat = mat(0xf0baff, 0.28, 0.45);
-    const crownBase = new THREE.Mesh(new THREE.TorusGeometry(0.19, 0.025, 8, 32), crownMat);
+    const crownBase = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.024, 8, 32), crownMat);
     crownBase.rotation.x = Math.PI / 2;
     crown.add(crownBase);
-    for (const [x, y] of [[-0.13, 0.08], [0, 0.19], [0.13, 0.08]]) {
-      const point = new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 12), crownMat);
+    for (const [x, y] of [[-0.12, 0.07], [0, 0.17], [0.12, 0.07]]) {
+      const point = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 12), crownMat);
       point.position.set(x, y, 0);
       crown.add(point);
     }
@@ -264,6 +415,7 @@ export default function Avatar3D({
     // Loaded by the effect further down; this part knows how to show / animate / remove it.
     let model = null, vrm = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
     let idleAction = null, currentAction = null, lastActionStart = 0, lastFrame = performance.now();
+    let clipList = [], holding = false, lastMood = null;
     const morphMeshes = [];
     const clipByName = {};
     const vb = {}; // VRM humanoid bones (normalized rig)
@@ -300,6 +452,7 @@ export default function Avatar3D({
         });
       });
       model = vrm = mixer = headBone = headBase = idleAction = currentAction = null;
+      clipList = []; holding = false; lastMood = null; container.dataset.clip = '';
       headAnimated = false;
       morphMeshes.length = 0;
       Object.keys(clipByName).forEach((k) => delete clipByName[k]);
@@ -340,27 +493,65 @@ export default function Avatar3D({
 
       if (res.animations.length) {
         mixer = new THREE.AnimationMixer(model);
-        res.animations.forEach((cl) => { clipByName[cl.name.toLowerCase()] = cl; });
-        const idle = res.animations.find((cl) => /idle|breath|stand|loop/i.test(cl.name)) || res.animations[0];
-        idleAction = mixer.clipAction(idle);
-        idleAction.play();
-        currentAction = idleAction;
+        res.animations.forEach((cl) => { lockRootMotion(cl); clipByName[cl.name.toLowerCase()] = cl; });
+        clipList = res.animations.map((cl) => ({ norm: normClipName(cl.name), clip: cl }));
+        const idle = pickClip(clipList, 'idle'); // none found = she rests in the model's own pose
+        if (idle) {
+          idleAction = mixer.clipAction(idle);
+          idleAction.play();
+          currentAction = idleAction;
+        }
+        lastMood = moodRef.current;
       }
     };
     apiRef.current = { attachModel, detachModel };
 
-    const playGesture = (type) => {
+    // Go back to the idle clip, or to the model's rest pose when it has none.
+    const toIdle = (fade = 0.35) => {
       if (!mixer) return;
-      const clip = Object.entries(clipByName).find(([n]) => n.includes(type))?.[1];
-      if (!clip) return;
+      holding = false;
+      if (idleAction) {
+        if (currentAction && currentAction !== idleAction) currentAction.fadeOut(fade);
+        idleAction.reset().fadeIn(fade).play();
+        currentAction = idleAction;
+      } else if (currentAction) {
+        const old = currentAction;
+        old.fadeOut(fade);
+        currentAction = null;
+        setTimeout(() => old.stop(), fade * 1000 + 60); // stopping restores the bind pose
+      }
+      container.dataset.clip = '';
+    };
+    const playClip = (clip, hold = false) => {
+      if (!mixer) return;
       const next = mixer.clipAction(clip);
-      next.reset().setLoop(THREE.LoopOnce, 1);
+      next.reset();
+      next.setLoop(THREE.LoopOnce, 1);
       next.clampWhenFinished = true;
-      currentAction?.fadeOut(0.25);
-      next.fadeIn(0.25).play();
+      if (currentAction && currentAction !== next) currentAction.fadeOut(0.3);
+      next.fadeIn(0.3).play();
       currentAction = next;
-      const back = () => { mixer.removeEventListener('finished', back); next.fadeOut(0.3); idleAction?.reset().fadeIn(0.3).play(); currentAction = idleAction; };
-      mixer.addEventListener('finished', back);
+      holding = hold;
+      container.dataset.clip = clip.name; // handy for debugging / tests
+      if (!hold) {
+        const done = (e) => {
+          if (e.action !== next) return;
+          mixer.removeEventListener('finished', done);
+          if (currentAction !== next) return;
+          const hm = HOLD_MOODS.includes(moodRef.current) ? pickClip(clipList, moodRef.current) : null;
+          if (hm) playClip(hm, true); else toIdle();
+        };
+        mixer.addEventListener('finished', done);
+      }
+    };
+    const playGesture = (type) => {
+      const clip = pickClip(clipList, type);
+      if (clip) playClip(clip, false);
+    };
+    const playMood = (mood) => {
+      const clip = pickClip(clipList, mood);
+      if (clip) playClip(clip, HOLD_MOODS.includes(mood));
+      else if (holding) toIdle();
     };
 
     // ---- Sizing / input ----
@@ -395,7 +586,8 @@ export default function Avatar3D({
       const now = performance.now();
       const t = now * 0.001;
       const a = actionRef.current;
-      const act = a && now - a.start < (ACTION_MS[a.type] || 3000) ? a.type : null;
+      const rawAct = a && now - a.start < (ACTION_MS[a.type] || 3000) ? a.type : null;
+      const act = ACT_ALIAS[rawAct] || rawAct;
       const m = moodRef.current;
       const sp = speakingRef.current;
 
@@ -441,6 +633,10 @@ export default function Avatar3D({
       lerp(head.rotation, 'z', targetRoll + Math.sin(t * 0.8) * 0.012, 0.1);
       lerp(actor.rotation, 'y', pose ? 0 : spin, act === 'dance' ? 0.1 : 0.025);
       crown.rotation.y = Math.sin(t) * 0.18;
+      hairBack.rotation.z = Math.sin(t * 1.3) * 0.025;
+      hairBack.rotation.x = Math.sin(t * 1.1) * 0.02;
+      ahoge.rotation.z = Math.sin(t * 2.2) * 0.08;
+      torso.scale.y = 0.78 + Math.sin(t * 1.6) * 0.01;
       ring2.rotation.z = t * 0.4;
       glow.material.opacity = 0.2 + Math.sin(t * 2) * 0.04;
       teddy.rotation.z = Math.sin(t * 1.2) * 0.02;
@@ -451,17 +647,16 @@ export default function Avatar3D({
       const blink = (t % 3.6) > 3.48 ? 0.15 : 1;
       eyes.forEach((eye, i) => {
         eye.visible = !closedEyes;
-        sparkles[i].visible = !closedEyes;
         smileEyes[i].visible = closedEyes;
-        const base = sad ? 0.11 : (excited ? 0.105 : (angry ? 0.045 : (shy ? 0.06 : 0.085)));
+        const base = sad ? 1.05 : (excited ? 1.1 : (angry ? 0.82 : (shy ? 0.9 : 1)));
         eye.scale.y = base * blink;
-        eye.position.y = sad ? -0.075 : -0.04;
+        eye.position.y = EYE_Y + (sad ? -0.02 : 0);
         brows[i].rotation.z = angry ? (i === 0 ? -0.35 : 0.35) : (sad ? (i === 0 ? 0.25 : -0.25) : 0);
-        brows[i].position.y = angry ? 0.13 : 0.105;
+        brows[i].position.y = angry ? 0.215 : 0.245;
       });
-      let mx = 0.06, my = 0.018, mxy = -0.22;
+      let mx = 0.06, my = 0.018, mxy = -0.24;
       if (angry) { mx = 0.055; }
-      else if (sad) { my = 0.012; mxy = -0.25; }
+      else if (sad) { my = 0.012; mxy = -0.27; }
       else if (excited) { mx = 0.075; my = 0.045; }
       else if (shy) { my = 0.012; }
       else if (m === 'Happy') { mx = 0.08; my = 0.035; }
@@ -474,6 +669,7 @@ export default function Avatar3D({
       if (model) {
         const dt = Math.min((now - lastFrame) / 1000, 0.1);
         lastFrame = now;
+        if (mixer && m !== lastMood) { lastMood = m; playMood(m); }
         if (a && a.start !== lastActionStart) { lastActionStart = a.start; playGesture(a.type); }
         mixer?.update(dt);
         const joy = m === 'Happy' || m === 'Excited' || act === 'hug' || act === 'kiss' || act === 'gift' || act === 'heart';
@@ -546,7 +742,7 @@ export default function Avatar3D({
       try {
         const res = modelEntries ? await loadModelEntries(modelEntries) : await loadDefaultModel(import.meta.env.BASE_URL);
         if (cancelled) return;
-        if (res) { apiRef.current?.attachModel(res); onModelLoadRef.current?.(res.kind); }
+        if (res) { apiRef.current?.attachModel(res); onModelLoadRef.current?.(res.kind, { clips: res.animations.map((c) => c.name) }); }
         else apiRef.current?.detachModel();
       } catch (err) {
         if (cancelled) return;
