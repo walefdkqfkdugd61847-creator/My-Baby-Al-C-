@@ -1,4 +1,5 @@
 import FaceIcon from './FaceIcon.jsx';
+import { MODEL_ACCEPT } from '../lib/modelLoader.js';
 import { MOODS } from '../lib/brain.js';
 
 export const HAIR_COLORS = ['#17101f', '#4a2a1a', '#7a3b2e', '#c9a063', '#7a2bd6', '#d63a9a'];
@@ -22,14 +23,39 @@ function Swatches({ colors, value, onPick, label }) {
   );
 }
 
-export function CustomizeSheet({ settings, setSettings }) {
+const KIND_NOTE = {
+  vrm: 'VRM: full support — facial expressions, blinking, lip movement, head follow and arm gestures.',
+  glb: 'GLB: animations, head follow and facial morph targets are used if the model has them.',
+  fbx: 'FBX: animations and head follow are used if the model has them.',
+  obj: 'OBJ: a static mesh (no skeleton), so she sways, bounces and turns as one piece.',
+};
+
+export function CustomizeSheet({ settings, setSettings, modelInfo, hasSaved, onPickModel, onRemoveModel }) {
   return (
     <>
+      <h4>My character model</h4>
+      <label className="file-btn">
+        Choose model file(s)
+        <input
+          type="file"
+          multiple
+          accept={MODEL_ACCEPT}
+          onChange={(e) => { onPickModel(e.target.files); e.target.value = ''; }}
+        />
+      </label>
+      {hasSaved && <button className="link-btn" onClick={onRemoveModel}>Remove my model</button>}
+      <p className="hint">
+        Accepts .vrm, .glb, .gltf, .fbx or .obj. For OBJ also select its .mtl and texture images at the same time.
+        The file stays on this device (saved in your browser) and is never uploaded.
+      </p>
+      {modelInfo.kind && <p className="status ok">Loaded ✓ {KIND_NOTE[modelInfo.kind]}</p>}
+      {modelInfo.error && <p className="status bad">Couldn't load it: {modelInfo.error}</p>}
+
       <h4>Hair color</h4>
       <Swatches label="Hair color" colors={HAIR_COLORS} value={settings.hair} onPick={(hair) => setSettings((s) => ({ ...s, hair }))} />
       <h4>Outfit color</h4>
       <Swatches label="Outfit color" colors={OUTFIT_COLORS} value={settings.outfit} onPick={(outfit) => setSettings((s) => ({ ...s, outfit }))} />
-      <p className="hint">Changes appear on her instantly and are saved on this device.</p>
+      <p className="hint">Hair and outfit colours apply to the built-in character only.</p>
     </>
   );
 }
