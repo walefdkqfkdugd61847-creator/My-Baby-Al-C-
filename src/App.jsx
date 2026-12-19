@@ -12,7 +12,8 @@ import { Toasts, Sheet } from './components/Overlays.jsx';
 import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet } from './components/Sheets.jsx';
 import { usePersisted, uid, clamp } from './lib/store.js';
 import { useSpeech } from './lib/useSpeech.js';
-import { checkAI, askAI } from './lib/ai.js';
+import { checkAI, askAI, summarizeAI } from './lib/ai.js';
+import { ACHIEVEMENTS, EMPTY_STATS, tickStreak } from './lib/progress.js';
 import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './lib/modelStore.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
@@ -33,6 +34,9 @@ export default function App() {
   const [messages, setMessages] = usePersisted('mba.messages', WELCOME);
   const [memory, setMemory] = usePersisted('mba.memory', []);
   const [xp, setXp] = usePersisted('mba.xp', 0);
+  const [summary, setSummary] = usePersisted('mba.summary', { text: '', lastId: '' });
+  const [storedStats, setStats] = usePersisted('mba.stats', EMPTY_STATS);
+  const stats = useMemo(() => ({ ...EMPTY_STATS, ...storedStats }), [storedStats]);
 
   const [view, setView] = useState('Home');
   const [sheet, setSheet] = useState(null);
@@ -53,6 +57,9 @@ export default function App() {
   const timers = useRef([]);
   const messagesRef = useRef(messages);
   const aiWarned = useRef(false);
+  const summarizing = useRef(false);
+  const summaryRef = useRef(summary);
+  useEffect(() => { summaryRef.current = summary; }, [summary]);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   const lang = settings.lang.startsWith('ar') ? 'ar' : 'en';
@@ -113,6 +120,7 @@ export default function App() {
       const nm = facts.find((f) => f.key === 'name');
       if (nm) setSettings((s) => ({ ...s, name: nm.value }));
     }
+    setStats((s) => ({ ...s, sent: s.sent + 1 }));
     const name = facts.find((f) => f.key === 'name')?.value || settings.name;
     const local = () => reply(text, { name });
     if (!aiOn) { respondLater(local()); return; }
@@ -122,6 +130,7 @@ export default function App() {
       messages: [...messagesRef.current, { from: 'user', text }],
       name,
       memory: [...memory.map((m) => m.text), ...facts.map((f) => f.text)],
+      summary: summary.text,
     })
       .then((r) => { setTyping(false); pushAvatar({ ...r, xp: 6 }); })
       .catch(() => {
@@ -134,12 +143,31 @@ export default function App() {
       });
   }
 
-  const quick = (kind) => respondLater(actionReply(kind, { name: settings.name, lang }));
-  const pickMood = (name) => respondLater(reactionReply(name, { lang }));
+  // Button taps: Claude writes a fresh line when it is connected; the phrase engine is the fallback.
+  // The fallback's mood/gesture are kept so the buttons always do something visible.
+  const react = (event, fallback) => {
+    if (!aiOn) { respondLater(fallback); return; }
+    setTyping(true);
+    askAI({
+      messages: messagesRef.current,
+      name: settings.name,
+      memory: memory.map((m) => m.text),
+      summary: summary.text,
+      event,
+    })
+      .then((r) => { setTyping(false); pushAvatar({ ...r, mood: r.mood || fallback.mood, action: r.action || fallback.action, xp: 6 }); })
+      .catch(() => { setTyping(false); pushAvatar(fallback); });
+  };
+  const quick = (kind) => {
+    if (kind === 'hug') setStats((s) => ({ ...s, hugs: s.hugs + 1 }));
+    react(`the user pressed the ${kind} action button`, actionReply(kind, { name: settings.name, lang }));
+  };
+  const pickMood = (name) => react(`the user told her to feel ${name}`, reactionReply(name, { lang }));
   const sendGift = () => {
     const gift = GIFTS[Math.floor(Math.random() * GIFTS.length)];
     toast(`You sent ${gift.en} ${gift.emoji}`, 'She loved it!');
-    respondLater(giftReply(gift, { name: settings.name, lang }));
+    setStats((s) => ({ ...s, gifts: s.gifts + 1 }));
+    react(`the user sent her a gift: ${gift.en}`, giftReply(gift, { name: settings.name, lang }));
   };
 
   // ---- Voice ----
@@ -195,13 +223,40 @@ export default function App() {
     setModelInfo({ kind: null, error: '' });
   };
 
+  const level = 1 + Math.floor(xp / 100);
+
+  // ---- Daily streak ----
+  useEffect(() => { setStats((s) => tickStreak({ ...EMPTY_STATS, ...s })); }, [setStats]);
+
+  // ---- Achievements ----
+  useEffect(() => {
+    const fresh = ACHIEVEMENTS.filter((a) => !stats.done.includes(a.id) && a.test(stats, level));
+    if (!fresh.length) return;
+    setStats((s) => ({ ...s, done: [...new Set([...s.done, ...fresh.map((a) => a.id)])] }));
+    fresh.forEach((a) => toast(`Achievement unlocked ${a.icon}`, a.title, '', 6000));
+  }, [stats, level, setStats, toast]);
+
+  // ---- Long-term memory: fold older messages into a short summary (Claude only) ----
+  useEffect(() => {
+    if (!aiOn || summarizing.current || typing) return;
+    const all = messages.filter((m) => m.id !== 'welcome');
+    const older = all.slice(0, -10);
+    const from = older.findIndex((m) => m.id === summaryRef.current.lastId);
+    const fresh = older.slice(from + 1);
+    if (fresh.length < 12) return;
+    summarizing.current = true;
+    summarizeAI({ messages: fresh, summary: summaryRef.current.text })
+      .then((text) => { if (text) setSummary({ text, lastId: fresh[fresh.length - 1].id }); })
+      .catch(() => {})
+      .finally(() => { summarizing.current = false; });
+  }, [messages, aiOn, typing, setSummary]);
+
   const resetAll = () => {
     if (!window.confirm('Reset chat, memory and settings on this device?')) return;
-    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setXp(0); setMood('Happy'); setScore(98);
+    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setSummary({ text: '', lastId: '' }); setStats(EMPTY_STATS); setXp(0); setMood('Happy'); setScore(98);
     setSheet(null);
   };
 
-  const level = 1 + Math.floor(xp / 100);
   const readAll = () => setNotifs((n) => n.map((x) => ({ ...x, read: true })));
 
   const gridClass = ['grid', view === '3D Avatar' && 'focus-avatar', chatUi.max && 'chat-max', chatUi.closed && 'chat-closed']
@@ -284,6 +339,7 @@ export default function App() {
               settings={settings}
               setSettings={setSettings}
               modelInfo={modelInfo}
+              level={level}
               hasSaved={Boolean(modelEntries)}
               onPickModel={pickModel}
               onRemoveModel={removeModel}
@@ -293,6 +349,10 @@ export default function App() {
           {sheet === 'Memory' && (
             <MemorySheet
               memory={memory}
+              summary={summary.text}
+              stats={stats}
+              level={level}
+              onClearSummary={() => setSummary({ text: '', lastId: summary.lastId })}
               onForget={(key) => setMemory((m) => m.filter((x) => x.key !== key))}
               onClear={() => setMemory([])}
             />
