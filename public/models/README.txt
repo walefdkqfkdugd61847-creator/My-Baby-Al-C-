@@ -1,9 +1,7 @@
-Put your own 3D character here as:  companion.glb
-
-- Any glTF-binary (.glb) works; it is auto-scaled to stand on the platform.
-- Optional animation clips: name one "Idle" (loops). Clips whose names contain
-  dance / hug / kiss / heart / gift play when she does that action.
-- Optional morph targets (ARKit / VRM style names such as mouthSmile, eyeBlinkLeft,
-  jawOpen, browDownLeft, browInnerUp) drive her expression, blink and lip movement.
-- A bone named "Head" lets her head follow the camera/mouse.
-If the file is missing or invalid, the built-in avatar is used automatically.
+Optional default character: put ONE of these here
+  companion.vrm   (best: expressions + gestures; make it free with VRoid Studio)
+  companion.glb   (animations / morph targets used if present)
+  companion.fbx
+  companion.obj   (+ companion.mtl and its texture images; static mesh)
+You can also pick a file inside the app: Customization -> My character model (no need to copy anything here).
+If nothing valid is found, the built-in avatar is used.
