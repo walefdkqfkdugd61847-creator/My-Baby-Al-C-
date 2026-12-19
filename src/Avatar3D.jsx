@@ -1,9 +1,20 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadModelEntries, loadDefaultModel } from './lib/modelLoader.js';
 
 // How long each gesture lasts (ms).
 const ACTION_MS = { dance: 5200, hug: 3400, kiss: 2800, heart: 3200, gift: 2800 };
+
+// Arm poses for VRM characters (normalized rig, T-pose rest; model faces +Z).
+// Each entry is [x, y, z] Euler radians for upper/lower arm on the left (l) and right (r) side.
+const VRM_POSES = {
+  idle: (t) => ({ lu: [0, 0, -1.2 + Math.sin(t * 1.5) * 0.02], ll: [0, 0, 0], ru: [0, 0, 1.2 - Math.sin(t * 1.5) * 0.02], rl: [0, 0, 0] }),
+  shy: () => ({ lu: [0.3, -0.5, -1.0], ll: [0, -0.9, 0], ru: [0.3, 0.5, 1.0], rl: [0, 0.9, 0] }),
+  heart: () => ({ lu: [0, -0.9, -0.7], ll: [0, -1.9, 0], ru: [0, 0.9, 0.7], rl: [0, 1.9, 0] }),
+  hug: () => ({ lu: [0, -1.1, -0.5], ll: [0, -1.2, 0], ru: [0, 1.1, 0.5], rl: [0, 1.2, 0] }),
+  kiss: () => ({ lu: [0, 0, -1.2], ll: [0, 0, 0], ru: [0, 0.6, 0.9], rl: [0, 2.0, 0] }),
+  dance: (t) => ({ lu: [0, 0, 0.75 + Math.sin(t * 7) * 0.45], ll: [0, 0, 0.3], ru: [0, 0, -0.75 - Math.sin(t * 7 + Math.PI) * 0.45], rl: [0, 0, -0.3] }),
+};
 
 export default function Avatar3D({
   mood = 'Happy',
@@ -12,7 +23,9 @@ export default function Avatar3D({
   action = null, // { type, id } — a new object retriggers the gesture
   hairColor = '#17101f',
   outfitColor = '#1c1426',
+  modelEntries = null, // [{name, data}] picked by the user; null = default file or built-in avatar
   onModelLoad,
+  onModelError,
 }) {
   const host = useRef(null);
   const moodRef = useRef(mood);
@@ -22,6 +35,9 @@ export default function Avatar3D({
   const matsRef = useRef({});
   const onModelLoadRef = useRef(onModelLoad);
   useEffect(() => { onModelLoadRef.current = onModelLoad; }, [onModelLoad]);
+  const onModelErrorRef = useRef(onModelError);
+  useEffect(() => { onModelErrorRef.current = onModelError; }, [onModelError]);
+  const apiRef = useRef(null);
 
   useEffect(() => { facePoseRef.current = facePose; }, [facePose]);
   useEffect(() => { moodRef.current = mood; }, [mood]);
@@ -46,20 +62,20 @@ export default function Avatar3D({
     scene.background = null;
 
     const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
-    camera.position.set(0, 0.7, 8.3);
+    camera.position.set(0, 0.7, 7.5);
     camera.lookAt(0, -0.05, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.85;
+    renderer.toneMappingExposure = 1.0;
     container.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight(0xe8d4ff, 0x251038, 1.1));
-    const key = new THREE.DirectionalLight(0xfff0f5, 1.9);
+    scene.add(new THREE.HemisphereLight(0xf0e4ff, 0x251038, 1.4));
+    const key = new THREE.DirectionalLight(0xfff4f0, 2.3);
     key.position.set(3, 5, 5);
     key.castShadow = true;
     scene.add(key);
@@ -181,7 +197,7 @@ export default function Avatar3D({
       head.add(arc);
       smileEyes.push(arc);
     }
-    const mouth = sphere(head, mat(0x9c456e), [0, -0.22, 0.585], [0.07, 0.018, 0.025], 20);
+    const mouth = sphere(head, mat(0xb0405f), [0, -0.22, 0.585], [0.06, 0.018, 0.025], 20);
 
     // ---- Crown ----
     const crown = new THREE.Group();
@@ -244,14 +260,14 @@ export default function Avatar3D({
     sphere(teddy, bowMat, [0, 0.55, 0.44], [0.06, 0.06, 0.06]);
 
 
-    // ---- Optional custom model: put a .glb at public/models/companion.glb ----
-    // Falls back silently to the built-in avatar when the file is missing/invalid.
-    let disposed = false;
-    let model = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
-    let idleAction = null, currentAction = null, lastActionStart = 0;
+    // ---- Custom model (VRM / GLB / FBX / OBJ) -------------------------------
+    // Loaded by the effect further down; this part knows how to show / animate / remove it.
+    let model = null, vrm = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
+    let idleAction = null, currentAction = null, lastActionStart = 0, lastFrame = performance.now();
     const morphMeshes = [];
     const clipByName = {};
-    let lastFrame = performance.now();
+    const vb = {}; // VRM humanoid bones (normalized rig)
+    const armPose = { lu: [0, 0, -1.2], ll: [0, 0, 0], ru: [0, 0, 1.2], rl: [0, 0, 0] };
     const MORPH = {
       smile: ['mouthsmile', 'mouthsmileleft', 'mouthsmileright', 'smile', 'happy', 'joy', 'fun'],
       blink: ['eyeblinkleft', 'eyeblinkright', 'blink', 'blink_l', 'blink_r'],
@@ -268,48 +284,70 @@ export default function Avatar3D({
         }
       }
     };
-    (async () => {
-      try {
-        const res = await fetch(`${import.meta.env.BASE_URL}models/companion.glb`);
-        if (!res.ok) return;
-        const buf = await res.arrayBuffer();
-        // A dev server may answer 200 with index.html for unknown paths; check the glTF magic bytes.
-        if (new TextDecoder().decode(buf.slice(0, 4)) !== 'glTF') return;
-        const gltf = await new GLTFLoader().parseAsync(buf, '');
-        if (disposed) return;
-        model = gltf.scene;
-        const box = new THREE.Box3().setFromObject(model);
-        const size = box.getSize(new THREE.Vector3());
-        model.scale.setScalar(3.1 / (size.y || 1));
-        box.setFromObject(model);
-        const center = box.getCenter(new THREE.Vector3());
-        model.position.set(-center.x, -1.42 - box.min.y, -center.z);
-        model.traverse((o) => {
-          if (o.isMesh) {
-            o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-            if (o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
-          }
-          if (!headBone && o.isBone && /head/i.test(o.name) && !/top|end|front/i.test(o.name)) headBone = o;
+
+    const detachModel = () => {
+      proc.visible = true;
+      if (!model) return;
+      mixer?.stopAllAction();
+      actor.remove(model);
+      model.traverse((o) => {
+        if (!o.isMesh) return;
+        o.geometry?.dispose();
+        (Array.isArray(o.material) ? o.material : [o.material]).forEach((mm) => {
+          if (!mm) return;
+          Object.values(mm).forEach((v) => { if (v && v.isTexture) v.dispose(); });
+          mm.dispose?.();
         });
-        if (headBone) {
-          headBase = headBone.quaternion.clone();
-          headAnimated = gltf.animations.some((c) => c.tracks.some((t) => t.name.startsWith(headBone.name + '.')));
+      });
+      model = vrm = mixer = headBone = headBase = idleAction = currentAction = null;
+      headAnimated = false;
+      morphMeshes.length = 0;
+      Object.keys(clipByName).forEach((k) => delete clipByName[k]);
+      Object.keys(vb).forEach((k) => delete vb[k]);
+    };
+
+    const attachModel = (res) => {
+      detachModel();
+      model = res.root;
+      vrm = res.vrm || null;
+
+      // Fit to ~3.1 units tall, centred on the platform
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      model.scale.multiplyScalar(3.1 / (size.y || 1));
+      model.updateMatrixWorld(true);
+      box.setFromObject(model);
+      const c = box.getCenter(new THREE.Vector3());
+      model.position.set(model.position.x - c.x, model.position.y - 1.42 - box.min.y, model.position.z - c.z);
+
+      model.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+          if (o.morphTargetDictionary && o.morphTargetInfluences) morphMeshes.push(o);
         }
-        actor.add(model);
-        proc.visible = false;
-        if (gltf.animations.length) {
-          mixer = new THREE.AnimationMixer(model);
-          gltf.animations.forEach((c) => { clipByName[c.name.toLowerCase()] = c; });
-          const idle = gltf.animations.find((c) => /idle|breath|stand|loop/i.test(c.name)) || gltf.animations[0];
-          idleAction = mixer.clipAction(idle);
-          idleAction.play();
-          currentAction = idleAction;
+        if (!vrm && !headBone && o.isBone && /head/i.test(o.name) && !/top|end|front/i.test(o.name)) headBone = o;
+      });
+      if (vrm) {
+        for (const name of ['head', 'neck', 'leftUpperArm', 'leftLowerArm', 'rightUpperArm', 'rightLowerArm']) {
+          vb[name] = vrm.humanoid.getNormalizedBoneNode(name);
         }
-        onModelLoadRef.current?.(true);
-      } catch (err) {
-        console.warn('companion.glb could not be used; keeping the built-in avatar.', err);
+      } else if (headBone) {
+        headBase = headBone.quaternion.clone();
+        headAnimated = res.animations.some((cl) => cl.tracks.some((t) => t.name.startsWith(headBone.name + '.')));
       }
-    })();
+      actor.add(model);
+      proc.visible = false;
+
+      if (res.animations.length) {
+        mixer = new THREE.AnimationMixer(model);
+        res.animations.forEach((cl) => { clipByName[cl.name.toLowerCase()] = cl; });
+        const idle = res.animations.find((cl) => /idle|breath|stand|loop/i.test(cl.name)) || res.animations[0];
+        idleAction = mixer.clipAction(idle);
+        idleAction.play();
+        currentAction = idleAction;
+      }
+    };
+    apiRef.current = { attachModel, detachModel };
 
     const playGesture = (type) => {
       if (!mixer) return;
@@ -332,7 +370,7 @@ export default function Avatar3D({
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       // Keep the whole character in view on narrow containers.
-      camera.position.z = camera.aspect < 0.75 ? 8.3 * (0.75 / camera.aspect) ** 0.9 : 8.3;
+      camera.position.z = camera.aspect < 0.75 ? 7.5 * (0.75 / camera.aspect) ** 0.9 : 7.5;
       const narrow = camera.aspect < 0.75;
       teddy.position.set(narrow ? -1.35 : -1.7, narrow ? -1.05 : -0.95, narrow ? -1.5 : -1.1);
       teddy.scale.setScalar(narrow ? 0.6 : 0.82);
@@ -421,33 +459,60 @@ export default function Avatar3D({
         brows[i].rotation.z = angry ? (i === 0 ? -0.35 : 0.35) : (sad ? (i === 0 ? 0.25 : -0.25) : 0);
         brows[i].position.y = angry ? 0.13 : 0.105;
       });
-      let mx = 0.07, my = 0.025, mxy = -0.22;
+      let mx = 0.06, my = 0.018, mxy = -0.22;
       if (angry) { mx = 0.055; }
       else if (sad) { my = 0.012; mxy = -0.25; }
-      else if (excited) { mx = 0.09; my = 0.065; }
+      else if (excited) { mx = 0.075; my = 0.045; }
       else if (shy) { my = 0.012; }
-      else if (m === 'Happy') { mx = 0.09; my = 0.05; }
+      else if (m === 'Happy') { mx = 0.08; my = 0.035; }
       if (act === 'kiss') { mx = 0.035; my = 0.035; }
       if (sp) my = 0.02 + Math.abs(Math.sin(t * 14)) * 0.05;
       mouth.scale.set(mx, my, 0.025);
       mouth.position.y = mxy;
 
-      // Custom GLB: animations, head follow and facial morph targets
+      // Custom model: animation clips, VRM expressions/arms, head follow, morph targets
       if (model) {
         const dt = Math.min((now - lastFrame) / 1000, 0.1);
         lastFrame = now;
         if (a && a.start !== lastActionStart) { lastActionStart = a.start; playGesture(a.type); }
         mixer?.update(dt);
-        if (headBone) {
-          if (!headAnimated) headBone.quaternion.copy(headBase);
-          headBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(head.rotation));
+        const joy = m === 'Happy' || m === 'Excited' || act === 'hug' || act === 'kiss' || act === 'gift' || act === 'heart';
+
+        if (vrm) {
+          const em = vrm.expressionManager;
+          const ease = (n, v) => { const cur = em?.getValue(n) ?? 0; em?.setValue(n, cur + (v - cur) * 0.25); };
+          ease('happy', joy ? 0.85 : 0);
+          ease('relaxed', m === 'Shy' && !joy ? 0.8 : 0);
+          ease('angry', m === 'Angry' ? 0.9 : 0);
+          ease('sad', m === 'Sad' ? 0.9 : 0);
+          ease('blink', !joy && blink < 1 ? 1 : 0);
+          ease('aa', sp ? Math.abs(Math.sin(t * 14)) * 0.7 : 0);
+          if (vb.head) vb.head.rotation.set(head.rotation.x * 0.6, head.rotation.y * 0.6, head.rotation.z * 0.6);
+          if (vb.neck) vb.neck.rotation.set(head.rotation.x * 0.3, head.rotation.y * 0.3, head.rotation.z * 0.3);
+
+          // Arms: rotations on the normalized T-pose rig, eased toward the target pose
+          const target = VRM_POSES[act === 'heart' || act === 'gift' || (!act && m === 'Happy') ? 'heart'
+            : act === 'hug' ? 'hug' : act === 'kiss' ? 'kiss' : act === 'dance' ? 'dance'
+            : m === 'Shy' ? 'shy' : 'idle'](t);
+          for (const key of ['lu', 'll', 'ru', 'rl']) {
+            for (let i = 0; i < 3; i++) armPose[key][i] += (target[key][i] - armPose[key][i]) * 0.12;
+          }
+          vb.leftUpperArm?.rotation.set(...armPose.lu);
+          vb.leftLowerArm?.rotation.set(...armPose.ll);
+          vb.rightUpperArm?.rotation.set(...armPose.ru);
+          vb.rightLowerArm?.rotation.set(...armPose.rl);
+          vrm.update(dt);
+        } else {
+          if (headBone) {
+            if (!headAnimated) headBone.quaternion.copy(headBase);
+            headBone.quaternion.multiply(new THREE.Quaternion().setFromEuler(head.rotation));
+          }
+          setMorph(MORPH.smile, joy || m === 'Shy' ? 0.7 : 0);
+          setMorph(MORPH.angry, m === 'Angry' ? 0.8 : 0);
+          setMorph(MORPH.sad, m === 'Sad' ? 0.8 : 0);
+          setMorph(MORPH.blink, blink < 1 ? 1 : 0);
+          setMorph(MORPH.jaw, sp ? Math.abs(Math.sin(t * 14)) * 0.6 : (m === 'Excited' ? 0.25 : 0));
         }
-        const happyish = m === 'Happy' || m === 'Excited' || m === 'Shy';
-        setMorph(MORPH.smile, happyish ? 0.7 : 0);
-        setMorph(MORPH.angry, m === 'Angry' ? 0.8 : 0);
-        setMorph(MORPH.sad, m === 'Sad' ? 0.8 : 0);
-        setMorph(MORPH.blink, blink < 1 ? 1 : 0);
-        setMorph(MORPH.jaw, sp ? Math.abs(Math.sin(t * 14)) * 0.6 : (m === 'Excited' ? 0.25 : 0));
       }
 
       renderer.render(scene, camera);
@@ -455,7 +520,8 @@ export default function Avatar3D({
     animate();
 
     return () => {
-      disposed = true;
+      apiRef.current = null;
+      detachModel();
       cancelAnimationFrame(frame);
       observer.disconnect();
       container.removeEventListener('pointermove', onPointer);
@@ -472,6 +538,25 @@ export default function Avatar3D({
     // Colours are applied by the effect above, so the scene is built once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Load / replace the custom character. Declared after the scene effect so apiRef exists.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = modelEntries ? await loadModelEntries(modelEntries) : await loadDefaultModel(import.meta.env.BASE_URL);
+        if (cancelled) return;
+        if (res) { apiRef.current?.attachModel(res); onModelLoadRef.current?.(res.kind); }
+        else apiRef.current?.detachModel();
+      } catch (err) {
+        if (cancelled) return;
+        console.warn('Custom model could not be used; showing the built-in avatar.', err);
+        apiRef.current?.detachModel();
+        onModelErrorRef.current?.(err?.message || String(err));
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [modelEntries]);
 
   return <div className="avatar3d" ref={host} role="img" aria-label={`Animated 3D companion, mood: ${mood}`} />;
 }

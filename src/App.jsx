@@ -13,6 +13,7 @@ import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet }
 import { usePersisted, uid, clamp } from './lib/store.js';
 import { useSpeech } from './lib/useSpeech.js';
 import { checkAI, askAI } from './lib/ai.js';
+import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './lib/modelStore.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
@@ -47,6 +48,8 @@ export default function App() {
   const [notifs, setNotifs] = useState(NOTIFS);
   const [toasts, setToasts] = useState([]);
   const [aiOn, setAiOn] = useState(false);
+  const [modelEntries, setModelEntries] = useState(null);
+  const [modelInfo, setModelInfo] = useState({ kind: null, error: '' });
   const timers = useRef([]);
   const messagesRef = useRef(messages);
   const aiWarned = useRef(false);
@@ -149,6 +152,10 @@ export default function App() {
     if (speech.listening) speech.stop(); else speech.start();
   };
   useEffect(() => {
+    loadSavedModel().then((e) => { if (e?.length) setModelEntries(e); });
+  }, []);
+
+  useEffect(() => {
     let alive = true;
     checkAI().then((ok) => {
       if (!alive) return;
@@ -172,6 +179,19 @@ export default function App() {
     if (SHEETS.includes(label)) { setSheet(label); return; }
     setView(label);
     if (label === 'Chat') setChatUi((u) => ({ ...u, closed: false, min: false }));
+  };
+
+  const pickModel = async (fileList) => {
+    if (!fileList?.length) return;
+    const entries = await filesToEntries(fileList);
+    setModelInfo({ kind: null, error: '' });
+    setModelEntries(entries);
+    if (!(await saveModel(entries))) toast('Model not saved', 'It works now but will be forgotten when you close the tab.', 'warn');
+  };
+  const removeModel = async () => {
+    await clearSavedModel();
+    setModelEntries(null);
+    setModelInfo({ kind: null, error: '' });
   };
 
   const resetAll = () => {
@@ -223,7 +243,9 @@ export default function App() {
               action={action}
               hairColor={settings.hair}
               outfitColor={settings.outfit}
-              onModelLoad={() => toast('Custom avatar loaded', 'Using models/companion.glb')}
+              modelEntries={modelEntries}
+              onModelLoad={(kind) => { setModelInfo({ kind, error: '' }); toast('Custom avatar loaded', `Format: ${kind.toUpperCase()}`); }}
+              onModelError={(error) => { setModelInfo({ kind: null, error }); toast('Model problem', error, 'warn', 8000); }}
             />
 
             <div className={`cam-pop ${cameraOpen ? 'open' : ''}`}>
@@ -256,7 +278,16 @@ export default function App() {
 
       {sheet && (
         <Sheet title={SHEET_TITLES[sheet]} onClose={() => setSheet(null)}>
-          {sheet === 'Customization' && <CustomizeSheet settings={settings} setSettings={setSettings} />}
+          {sheet === 'Customization' && (
+            <CustomizeSheet
+              settings={settings}
+              setSettings={setSettings}
+              modelInfo={modelInfo}
+              hasSaved={Boolean(modelEntries)}
+              onPickModel={pickModel}
+              onRemoveModel={removeModel}
+            />
+          )}
           {sheet === 'Settings' && <SettingsSheet settings={settings} setSettings={setSettings} onReset={resetAll} />}
           {sheet === 'Memory' && (
             <MemorySheet

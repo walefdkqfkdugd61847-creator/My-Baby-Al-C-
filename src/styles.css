@@ -105,6 +105,9 @@ h2, h3, h4, p { margin: 0; }
   grid-template-columns: minmax(250px, 310px) minmax(340px, 1fr) minmax(330px, 410px);
 }
 .col-left, .col-right { position: relative; z-index: 3; display: flex; flex-direction: column; gap: 16px; min-height: 0; }
+/* In the design the left panels sit low, leaving the room visible above them. */
+.col-left { justify-content: flex-end; padding-bottom: 84px; }
+@media (max-height: 880px) { .col-left { padding-bottom: 0; } }
 .panel {
   border: 1.5px solid var(--line); border-radius: 20px; padding: 16px 18px; background: var(--panel);
   box-shadow: 0 0 20px rgba(170, 50, 255, .38), inset 0 0 22px rgba(170, 50, 255, .08);
@@ -252,6 +255,14 @@ h2, h3, h4, p { margin: 0; }
 .emo-grid button.active, .emo-grid button:hover { border-color: #ff6be0; box-shadow: 0 0 14px rgba(255, 90, 230, .5); }
 .emo-grid small { color: var(--muted); }
 
+.file-btn { display: inline-flex; align-items: center; justify-content: center; padding: 11px 18px; border: 1.5px solid #c75aff; border-radius: 12px; background: linear-gradient(100deg, #7f21d6, #4a158a); cursor: pointer; font-weight: 500; }
+.file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.file-btn:focus-within { outline: 2px solid #ffb3f5; outline-offset: 2px; }
+.link-btn { margin-left: 12px; border: 0; background: none; color: #ff9bb5; text-decoration: underline; }
+.status { margin-top: 10px; font-size: 14px; line-height: 1.5; }
+.status.ok { color: #8df0b9; }
+.status.bad { color: #ff9cae; }
+
 /* ---------- Camera panel (unchanged behaviour from v0.5.3) ---------- */
 .camera-panel { position: relative; min-width: 0; isolation: isolate; padding: 14px; }
 .camera-panel h3 { font-size: 16px; margin-bottom: 12px; }
@@ -308,7 +319,7 @@ h2, h3, h4, p { margin: 0; }
   .focus-avatar .col-left, .focus-avatar .col-right { visibility: visible; }
   .avatar3d { width: 100%; margin-left: 0; }
   .stage { order: 0; height: min(78dvh, 680px); min-height: 520px; }
-  .col-left { order: 1; display: grid; grid-template-columns: 1fr 1fr; }
+  .col-left { order: 1; display: grid; grid-template-columns: 1fr 1fr; padding-bottom: 0; }
   .col-right { order: 2; }
   .chat { min-height: 380px; }
   .cam-pop { left: 0; right: 0; margin: 0 auto; bottom: 108px; }
