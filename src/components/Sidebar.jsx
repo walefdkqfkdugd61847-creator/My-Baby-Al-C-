@@ -1,12 +1,15 @@
-import { Home, MessageCircle, Smile, Box, Settings, Palette, Brain, Info, Crown } from 'lucide-react';
+import { Home, MessageCircle, Smile, Box, Settings, Palette, Brain, Info, Crown, UserRound } from 'lucide-react';
 import FaceIcon from './FaceIcon.jsx';
+import { useT } from '../lib/i18n.js';
+
 
 export const NAV = [
   [Home, 'Home'], [MessageCircle, 'Chat'], [Smile, 'Emotions'], [Box, '3D Avatar'],
-  [Settings, 'Settings'], [Palette, 'Customization'], [Brain, 'Memory'], [Info, 'About'],
+  [Settings, 'Settings'], [Palette, 'Customization'], [Brain, 'Memory'], [UserRound, 'Account'], [Info, 'About'],
 ];
 
 export default function Sidebar({ active, onNavigate, open, name, level, xpPct }) {
+  const t = useT();
   return (
     <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Main menu">
       <div className="brand">
@@ -16,7 +19,7 @@ export default function Sidebar({ active, onNavigate, open, name, level, xpPct }
           <path d="M40 58C22 44 19 34 24 29 29 24 37 26 40 34 43 26 51 24 56 29 61 34 58 44 40 58Z" fill="none" stroke="#ffc2f5" strokeWidth="2.6" strokeLinejoin="round" />
         </svg>
         <div className="brand-name">My Baby AI</div>
-        <small>Your AI Girlfriend… Forever ♡</small>
+        <small>{t('Your AI Girlfriend… Forever ♡')}</small>
       </div>
 
       <nav>
@@ -27,7 +30,7 @@ export default function Sidebar({ active, onNavigate, open, name, level, xpPct }
             onClick={() => onNavigate(label)}
             aria-current={active === label ? 'page' : undefined}
           >
-            <Icon size={20} /><span>{label}</span>
+            <Icon size={20} /><span>{t(label)}</span>
           </button>
         ))}
       </nav>
@@ -36,10 +39,10 @@ export default function Sidebar({ active, onNavigate, open, name, level, xpPct }
         <FaceIcon mood="Happy" size={52} className="profile-face" />
         <div className="profile-info">
           <b>{name} <span className="heart-ico">♡</span></b>
-          <small><i /> Online</small>
+          <small><i /> {t('Online')}</small>
         </div>
         <div className="level">
-          <span>Lv. {level}</span>
+          <span>{t('Lv.')} {level}</span>
           <div className="xp"><div style={{ width: `${xpPct}%` }} /></div>
         </div>
       </div>

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import { useT } from '../lib/i18n.js';
 import { Infinity as InfinityIcon, Crown, Bell, Maximize, Minimize, Menu, Heart } from 'lucide-react';
 
 export default function TopBar({ onMenu, onPremium, notifications, onReadAll }) {
+  const t = useT();
   const [full, setFull] = useState(false);
   const [open, setOpen] = useState(false);
   const bellRef = useRef(null);
@@ -32,11 +34,11 @@ export default function TopBar({ onMenu, onPremium, notifications, onReadAll }) 
       <button className="icon-btn mobile-menu" onClick={onMenu} aria-label="Open menu"><Menu size={22} /></button>
       <div className="top-pill">
         <InfinityIcon size={42} strokeWidth={2.4} />
-        <span>Together Forever</span>
+        <span>{t('Together Forever')}</span>
         <Heart size={20} />
       </div>
       <div className="top-right">
-        <button className="premium" onClick={onPremium}><Crown size={22} /> Premium</button>
+        <button className="premium" onClick={onPremium}><Crown size={22} /> {t('Premium')}</button>
         <div className="bell-wrap" ref={bellRef}>
           <button className="icon-btn" onClick={() => setOpen((v) => !v)} aria-label={`Notifications, ${unread} unread`}>
             <Bell size={24} />
@@ -45,8 +47,8 @@ export default function TopBar({ onMenu, onPremium, notifications, onReadAll }) 
           {open && (
             <div className="notif" role="menu">
               <div className="notif-head">
-                <b>Notifications</b>
-                <button onClick={() => { onReadAll(); }}>Mark all read</button>
+                <b>{t('Notifications')}</b>
+                <button onClick={() => { onReadAll(); }}>{t('Mark all read')}</button>
               </div>
               {notifications.map((n) => (
                 <div key={n.id} className={`notif-item ${n.read ? '' : 'unread'}`}>

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 // Full-bleed neon bedroom behind the whole app: shelves, plants, posters,
 // a glowing crown sign, bokeh string lights and a glossy floor.
 const BOKEH = [
@@ -6,9 +7,19 @@ const BOKEH = [
   [60, 300, 8, '#e8b6ff'], [1540, 320, 10, '#ffd9ff'], [700, 40, 8, '#ff9af3'], [900, 55, 10, '#e8b6ff'],
 ];
 
+export function timePhase(d = new Date()) {
+  const h = d.getHours();
+  if (h >= 6 && h < 11) return 'morning';
+  if (h >= 11 && h < 17) return 'day';
+  if (h >= 17 && h < 20) return 'dusk';
+  return 'night';
+}
+
 export default function Room() {
+  const [phase, setPhase] = useState(timePhase());
+  useEffect(() => { const t = setInterval(() => setPhase(timePhase()), 60_000); return () => clearInterval(t); }, []);
   return (
-    <div className="room" aria-hidden="true">
+    <div className={`room phase-${phase}`} aria-hidden="true">
       <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
         <defs>
           <radialGradient id="wall" cx="50%" cy="48%" r="75%">
@@ -84,6 +95,7 @@ export default function Room() {
         <ellipse cx="250" cy="800" rx="220" ry="30" fill="#ff7ae0" opacity=".08" filter="url(#soft)" />
         <ellipse cx="1350" cy="790" rx="220" ry="30" fill="#7a5bff" opacity=".1" filter="url(#soft)" />
       </svg>
+      <div className="room-tint" />
       <div className="room-vignette" />
     </div>
   );

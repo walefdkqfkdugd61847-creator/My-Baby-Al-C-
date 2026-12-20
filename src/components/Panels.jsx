@@ -1,6 +1,8 @@
 import { Heart, Star, Flower2, ChevronRight } from 'lucide-react';
 import FaceIcon from './FaceIcon.jsx';
 import { MOODS } from '../lib/brain.js';
+import { useT } from '../lib/i18n.js';
+
 
 const HEART = 'M50 85C10 55 2 30 18 15 32 2 46 10 50 22 54 10 68 2 82 15 98 30 90 55 50 85Z';
 
@@ -24,25 +26,27 @@ function MoodHeart({ mood }) {
 }
 
 export function MoodCard({ mood, score }) {
+  const t = useT();
   const info = MOODS.find((m) => m.name === mood) || MOODS[0];
   const filled = Math.round(score / 10);
   return (
     <article className="panel mood-card">
-      <h3><Heart size={22} fill="currentColor" /> Her Mood</h3>
+      <h3><Heart size={22} fill="currentColor" /> {t('Her Mood')}</h3>
       <div className="mood-inner">
         <MoodHeart mood={mood} />
-        <h2>{mood}</h2>
-        <p>{info.note} <span className="heart-ico">♡</span></p>
+        <h2>{t(mood)}</h2>
+        <p>{t(info.note)} <span className="heart-ico">♡</span></p>
         <div className="segbar" role="progressbar" aria-valuenow={score} aria-valuemin={0} aria-valuemax={100} aria-label="Mood score">
           {Array.from({ length: 10 }, (_, i) => <span key={i} className={i < filled ? 'on' : ''} />)}
         </div>
-        <div className="mood-score"><Star size={18} fill="#ffc83d" color="#ffc83d" /> Mood Score: <b>{score}%</b></div>
+        <div className="mood-score"><Star size={18} fill="#ffc83d" color="#ffc83d" /> {t('Mood Score:')} <b>{score}%</b></div>
       </div>
     </article>
   );
 }
 
 export function QuickActions({ onAction }) {
+  const t = useT();
   const items = [
     ['hug', <Heart key="h" size={30} fill="#ff4fb8" color="#ff4fb8" />, 'Hug Her'],
     ['happy', <Star key="s" size={30} fill="#ffb02e" color="#ffb02e" />, 'Make Her Happy'],
@@ -51,10 +55,10 @@ export function QuickActions({ onAction }) {
   ];
   return (
     <article className="panel quick">
-      <h3><Heart size={22} fill="currentColor" /> Quick Actions</h3>
+      <h3><Heart size={22} fill="currentColor" /> {t('Quick Actions')}</h3>
       <div className="quick-grid">
         {items.map(([kind, icon, label]) => (
-          <button key={kind} onClick={() => onAction(kind)}>{icon}<span>{label}</span></button>
+          <button key={kind} onClick={() => onAction(kind)}>{icon}<span>{t(label)}</span></button>
         ))}
       </div>
     </article>
@@ -62,17 +66,18 @@ export function QuickActions({ onAction }) {
 }
 
 export function Reactions({ mood, onPick, onMore }) {
+  const t = useT();
   return (
     <article className="panel reactions">
       <div className="panel-head">
-        <h3><Heart size={22} fill="currentColor" /> Her Reactions</h3>
-        <button className="more" onClick={onMore}>More <ChevronRight size={16} /></button>
+        <h3><Heart size={22} fill="currentColor" /> {t('Her Reactions')}</h3>
+        <button className="more" onClick={onMore}>{t('More')} <ChevronRight size={16} /></button>
       </div>
       <div className="reaction-row">
         {MOODS.map((m) => (
           <button key={m.name} className={mood === m.name ? 'active' : ''} onClick={() => onPick(m.name)} aria-pressed={mood === m.name}>
             <FaceIcon mood={m.name} size={74} />
-            <span>{m.name}</span>
+            <span>{t(m.name)}</span>
           </button>
         ))}
       </div>

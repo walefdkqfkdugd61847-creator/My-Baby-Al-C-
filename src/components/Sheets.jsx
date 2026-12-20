@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import { useT } from '../lib/i18n.js';
 import FaceIcon from './FaceIcon.jsx';
 import { MODEL_ACCEPT } from '../lib/modelLoader.js';
 import { MOODS } from '../lib/brain.js';
@@ -32,11 +34,12 @@ const KIND_NOTE = {
 };
 
 export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, hasSaved, onPickModel, onRemoveModel }) {
+  const t = useT();
   return (
     <>
-      <h4>My character model</h4>
+      <h4>{t('My character model')}</h4>
       <label className="file-btn">
-        Choose model file(s)
+        {t('Choose model file(s)')}
         <input
           type="file"
           multiple
@@ -44,7 +47,7 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, ha
           onChange={(e) => { onPickModel(e.target.files); e.target.value = ''; }}
         />
       </label>
-      {hasSaved && <button className="link-btn" onClick={onRemoveModel}>Remove my model</button>}
+      {hasSaved && <button className="link-btn" onClick={onRemoveModel}>{t('Remove my model')}</button>}
       <p className="hint">
         Accepts .vrm, .glb, .gltf, .fbx or .obj. For OBJ also select its .mtl and texture images at the same time.
         The file stays on this device (saved in your browser) and is never uploaded.
@@ -53,9 +56,9 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, ha
       {modelInfo.clips?.length > 0 && <p className="hint">Animations ({modelInfo.clips.length}): {modelInfo.clips.join(', ')}</p>}
       {modelInfo.error && <p className="status bad">Couldn't load it: {modelInfo.error}</p>}
 
-      <h4>Hair color</h4>
+      <h4>{t('Hair color')}</h4>
       <Swatches label="Hair color" colors={HAIR_COLORS} value={settings.hair} onPick={(hair) => setSettings((s) => ({ ...s, hair }))} />
-      <h4>Outfits</h4>
+      <h4>{t('Outfits')}</h4>
       <div className="outfits">
         {OUTFITS.map((o) => {
           const locked = level < o.level;
@@ -74,23 +77,24 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, ha
           );
         })}
       </div>
-      <h4>Outfit color</h4>
+      <h4>{t('Outfit color')}</h4>
       <Swatches label="Outfit color" colors={OUTFIT_COLORS} value={settings.outfit} onPick={(outfit) => setSettings((s) => ({ ...s, outfit }))} />
       <p className="hint">Hair and outfit colours apply to the built-in character only.</p>
     </>
   );
 }
 
-export function SettingsSheet({ settings, setSettings, onReset, voices = [], onTestVoice }) {
+export function SettingsSheet({ settings, setSettings, onReset, voices = [], ttsOn = false, onTestVoice }) {
+  const t = useT();
   const best = (voices || []).filter((v) => /natural|neural|premium|enhanced|google/i.test(v.name)).length;
   return (
     <>
       <label className="field">
-        <span>Your name</span>
+        <span>{t('Your name')}</span>
         <input value={settings.name} maxLength={24} onChange={(e) => setSettings((s) => ({ ...s, name: e.target.value }))} />
       </label>
       <label className="field">
-        <span>Language (voice input and button replies)</span>
+        <span>{t('Language (voice input and button replies)')}</span>
         <select value={settings.lang} onChange={(e) => setSettings((s) => ({ ...s, lang: e.target.value }))}>
           <option value="en-US">English</option>
           <option value="ar-EG">العربية (مصر)</option>
@@ -98,35 +102,50 @@ export function SettingsSheet({ settings, setSettings, onReset, voices = [], onT
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.voiceReplies} onChange={(e) => setSettings((s) => ({ ...s, voiceReplies: e.target.checked }))} />
-        <span>Speak her replies out loud</span>
+        <span>{t('Speak her replies out loud')}</span>
       </label>
-      <h4>Her voice</h4>
+      <h4>{t('Performance')}</h4>
       <label className="field">
-        <span>Voice</span>
+        <span>{t('Graphics quality')}</span>
+        <select value={settings.quality} onChange={(e) => setSettings((s) => ({ ...s, quality: e.target.value }))}>
+          <option value="high">High (sharp, shadows)</option>
+          <option value="low">Light (faster on phones and old laptops)</option>
+        </select>
+      </label>
+      <h4>{t('Her voice')}</h4>
+      {ttsOn && (
+        <label className="check">
+          <input type="checkbox" checked={settings.premiumVoice} onChange={(e) => setSettings((s) => ({ ...s, premiumVoice: e.target.checked }))} />
+          <span>Studio-quality voice (ElevenLabs, via your server)</span>
+        </label>
+      )}
+      <label className="field">
+        <span>{t('Voice')}</span>
         <select value={settings.voiceName} onChange={(e) => setSettings((s) => ({ ...s, voiceName: e.target.value }))}>
           <option value="">Automatic (best available)</option>
           {voices.map((v) => <option key={v.name + v.lang} value={v.name}>{v.name} · {v.lang}</option>)}
         </select>
       </label>
       <label className="field">
-        <span>Speed {settings.voiceRate.toFixed(2)}</span>
+        <span>{t('Speed')} {settings.voiceRate.toFixed(2)}</span>
         <input type="range" min="0.7" max="1.3" step="0.05" value={settings.voiceRate} onChange={(e) => setSettings((s) => ({ ...s, voiceRate: Number(e.target.value) }))} />
       </label>
       <label className="field">
-        <span>Pitch {settings.voicePitch.toFixed(2)}</span>
+        <span>{t('Pitch')} {settings.voicePitch.toFixed(2)}</span>
         <input type="range" min="0.8" max="1.4" step="0.05" value={settings.voicePitch} onChange={(e) => setSettings((s) => ({ ...s, voicePitch: Number(e.target.value) }))} />
       </label>
-      <button className="file-btn" onClick={onTestVoice}>▶ Test her voice</button>
+      <button className="file-btn" onClick={onTestVoice}>{t('▶ Test her voice')}</button>
       <p className="hint">
         {voices.length === 0 ? 'No voices found in this browser.' : best ? 'Natural-sounding voices found — Automatic picks the best one.' : 'Only basic voices found. For a much more human voice, open the app in Microsoft Edge (free “Natural” voices, including Egyptian Arabic) or install better voices in your system settings.'}
       </p>
       <p className="hint">Typed messages are answered in the language you write in.</p>
-      <button className="danger" onClick={onReset}>Reset chat, memory and settings</button>
+      <button className="danger" onClick={onReset}>{t('Reset chat, memory and settings')}</button>
     </>
   );
 }
 
-export function MemorySheet({ memory, summary, stats, level, onForget, onClear, onClearSummary }) {
+export function MemorySheet({ memory, summary, events = [], onDropEvent, stats, level, onForget, onClear, onClearSummary }) {
+  const t = useT();
   const done = new Set(stats.done);
   return (
     <>
@@ -135,7 +154,7 @@ export function MemorySheet({ memory, summary, stats, level, onForget, onClear, 
         <b>🏆 {stats.best}</b><span>best</span>
         <b>💬 {stats.sent}</b><span>messages</span>
       </div>
-      <h4>Achievements ({done.size}/{ACHIEVEMENTS.length})</h4>
+      <h4>{t('Achievements')} ({done.size}/{ACHIEVEMENTS.length})</h4>
       <ul className="ach">
         {ACHIEVEMENTS.map((a) => (
           <li key={a.id} className={done.has(a.id) ? 'on' : ''}>
@@ -144,7 +163,7 @@ export function MemorySheet({ memory, summary, stats, level, onForget, onClear, 
           </li>
         ))}
       </ul>
-      <h4>What she remembers</h4>
+      <h4>{t('What she remembers')}</h4>
       {!memory.length && <p className="hint">She hasn't learned any facts yet. Try telling her “my name is …” or “I like …”.</p>}
       {memory.length > 0 && (
         <>
@@ -153,14 +172,57 @@ export function MemorySheet({ memory, summary, stats, level, onForget, onClear, 
               <li key={m.key}><span>💜 {m.text}</span><button onClick={() => onForget(m.key)} aria-label={`Forget: ${m.text}`}>Forget</button></li>
             ))}
           </ul>
-          <button className="danger" onClick={onClear}>Forget all facts</button>
+          <button className="danger" onClick={onClear}>{t('Forget all facts')}</button>
         </>
       )}
-      <h4>Our story so far</h4>
+      {events.length > 0 && (
+        <>
+          <h4>{t('Things coming up')}</h4>
+          <ul className="memory">
+            {events.map((e) => (
+              <li key={e.id}><span>📅 {e.due} — {e.text}</span><button onClick={() => onDropEvent(e.id)} aria-label={`Remove: ${e.text}`}>Remove</button></li>
+            ))}
+          </ul>
+        </>
+      )}
+      <h4>{t('Our story so far')}</h4>
       {summary
-        ? (<><p className="summary">{summary}</p><button className="link-btn" onClick={onClearSummary}>Forget the story</button></>)
+        ? (<><p className="summary">{summary}</p><button className="link-btn" onClick={onClearSummary}>{t('Forget the story')}</button></>)
         : <p className="hint">Once you have chatted for a while, Claude writes a short summary of your older conversations here so she keeps remembering them. (Needs the Claude server.)</p>}
       <p className="hint">Everything is stored only in this browser. Level {level}.</p>
+    </>
+  );
+}
+
+export function AccountSheet({ auth, message, onAuth, onSignOut, onSyncNow, onLoadCloud }) {
+  const t = useT();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  if (auth) {
+    return (
+      <>
+        <p>Signed in as <b>{auth.email}</b></p>
+        <p className="hint">Your chat, memory, progress and settings are backed up to this app's own server and follow you to other devices. Your 3D model file stays on this device.</p>
+        <div className="row-btns">
+          <button className="file-btn" onClick={onSyncNow}>{t('Sync now')}</button>
+          <button className="file-btn" onClick={onLoadCloud}>{t('Load from cloud')}</button>
+        </div>
+        {message && <p className="status ok">{message}</p>}
+        <button className="danger" onClick={onSignOut}>{t('Sign out')}</button>
+      </>
+    );
+  }
+  return (
+    <>
+      <p className="hint">Optional. Create an account to keep your relationship safe if you clear your browser or switch devices. Needs the app's server (npm run server).</p>
+      <label className="field"><span>{t('Email')}</span><input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+      <label className="field"><span>{t('Password (8+ characters)')}</span><input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+      <div className="row-btns">
+        <button className="file-btn" onClick={() => onAuth('login', email, password)}>{t('Sign in')}</button>
+        <button className="file-btn" onClick={() => onAuth('register', email, password)}>{t('Create account')}</button>
+      </div>
+      {message && <p className="status">{message}</p>}
+      <p className="hint">Use HTTPS if you deploy this publicly. Passwords are hashed on the server (scrypt) and never stored in plain text.</p>
     </>
   );
 }
@@ -182,7 +244,7 @@ export function EmotionsSheet({ mood, onPick }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v1.1.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v2.0.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
