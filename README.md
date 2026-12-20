@@ -82,3 +82,6 @@ Real Anthropic and ElevenLabs keys, a real 67 MB model on a phone, real webcam e
 
 ## Deploying on Vercel (v2.0.1)
 `api/*.js` are thin Vercel functions around `server/index.js`; `vercel.json` sets the build. In Vercel → Project → Settings → Environment Variables add `ANTHROPIC_API_KEY` (and optionally `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID`, `MBA_MODEL`), then Redeploy. Accounts/sync are disabled there (serverless has no persistent disk); use Docker/VPS for those.
+
+## OpenRouter (v2.0.3)
+Put an `sk-or-…` key in `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) and optionally `MBA_MODEL` with an id from openrouter.ai/models. Default model: `anthropic/claude-sonnet-4.5`.
