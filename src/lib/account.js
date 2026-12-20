@@ -1,6 +1,6 @@
 // Optional account + cloud sync against this app's own server (no third party).
 const KEY = 'mba.auth';
-export const SYNC_KEYS = ['settings', 'messages', 'memory', 'xp', 'summary', 'stats', 'events'];
+export const SYNC_KEYS = ['settings', 'messages', 'memory', 'xp', 'summary', 'stats', 'events', 'reminders', 'moodstats'];
 
 export function getAuth() {
   try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; }

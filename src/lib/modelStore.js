@@ -41,3 +41,14 @@ export async function clearSavedModel() {
 export async function filesToEntries(fileList) {
   return Promise.all([...fileList].map(async (f) => ({ name: f.name, data: await f.arrayBuffer() })));
 }
+
+// Your own room background image (kept in this browser only).
+export async function saveRoom(file) {
+  try { await run('readwrite', (s) => s.put(file, 'room')); return true; } catch { return false; }
+}
+export async function loadRoom() {
+  try { return (await run('readonly', (s) => s.get('room'))) || null; } catch { return null; }
+}
+export async function clearRoom() {
+  try { await run('readwrite', (s) => s.delete('room')); } catch { /* ignore */ }
+}

@@ -59,6 +59,34 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
   useEffect(() => { opts.current = { voiceName, rate, pitch }; }, [voiceName, rate, pitch]);
   const queueId = useRef(0);
 
+  // ---- Mouth level (0..1) for lip-sync: real audio loudness for the studio voice,
+  // word-boundary pulses for browser voices, with a gentle fallback when a voice gives neither.
+  const mouthRef = useRef(0);
+  const pulseRef = useRef({ v: 0, last: 0 });
+  const analyserRef = useRef(null);
+  useEffect(() => {
+    if (!speaking) { mouthRef.current = 0; return undefined; }
+    let raf = 0;
+    const buf = new Uint8Array(256);
+    const loop = (now) => {
+      const an = analyserRef.current;
+      if (an) {
+        an.getByteTimeDomainData(buf);
+        let sum = 0;
+        for (let i = 0; i < buf.length; i++) { const d = (buf[i] - 128) / 128; sum += d * d; }
+        mouthRef.current = Math.min(1, Math.sqrt(sum / buf.length) * 5);
+      } else {
+        const p = pulseRef.current;
+        p.v *= 0.88; // decay between words
+        if (now - p.last > 450) mouthRef.current = 0.3 + Math.abs(Math.sin(now / 80)) * 0.4;
+        else mouthRef.current = p.v;
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [speaking]);
+
   const audioRef = useRef(null);
   const premiumRef = useRef(premium);
   const onVoiceErrorRef = useRef(onVoiceError);
@@ -82,6 +110,16 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
       if (queueId.current !== id) { URL.revokeObjectURL(url); return; }
       const a = new Audio(url);
       audioRef.current = a;
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new Ctx();
+        const src = ctx.createMediaElementSource(a);
+        const an = ctx.createAnalyser();
+        an.fftSize = 256;
+        src.connect(an); an.connect(ctx.destination);
+        analyserRef.current = an;
+        a.addEventListener('ended', () => { analyserRef.current = null; ctx.close().catch(() => {}); });
+      } catch { analyserRef.current = null; }
       a.onplay = () => setSpeaking(true);
       const done = () => { URL.revokeObjectURL(url); if (queueId.current === id) setSpeaking(false); };
       a.onended = done; a.onerror = done;
@@ -124,6 +162,7 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
       if (i === 0) u.onstart = () => setSpeaking(true);
       const last = i === chunks.length - 1;
       u.onend = () => { if (last && queueId.current === id) setSpeaking(false); };
+      u.onboundary = (e) => { if (e.name === 'word' || e.name === undefined) pulseRef.current = { v: 0.6 + Math.random() * 0.4, last: performance.now() }; };
       u.onerror = () => { if (queueId.current === id) setSpeaking(false); };
       synth.speak(u);
     });
@@ -141,5 +180,5 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
     try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
   }, []);
 
-  return { supported, listening, speaking, error, voices, start, stop, speak, cancelSpeak };
+  return { supported, listening, speaking, mouthRef, error, voices, start, stop, speak, cancelSpeak };
 }

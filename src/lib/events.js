@@ -60,3 +60,70 @@ export function idleLine({ name, lang }) {
   const l = lang === 'ar' ? ar : en;
   return l[Math.floor(Math.random() * l.length)];
 }
+
+// ---- Reminders: "remind me to call mom in 10 minutes", "ذكرني أشرب مياه بعد ساعة", "remind me at 5pm to …" ----
+const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
+const normDigits = (s) => s.replace(/[٠-٩]/g, (d) => AR_DIGITS.indexOf(d));
+
+export function parseReminder(text, now = new Date()) {
+  const t = normDigits(text.trim());
+  if (t.length > 200) return null;
+  const isReq = /(remind me|reminder|ذكرني|فكرني)/i.test(t);
+  if (!isReq) return null;
+
+  let at = null;
+  const rel = t.match(/(?:in|after|بعد)\s+(\d+|an?|ساعة|نص ساعة|ربع ساعة|دقيقة)\s*(minutes?|mins?|hours?|hrs?|دقيقة|دقايق|دقائق|ساعة|ساعات|ساعتين)?/i);
+  if (rel) {
+    const w = rel[1].toLowerCase();
+    let n = /^\d+$/.test(w) ? Number(w) : 1;
+    let unit = (rel[2] || '').toLowerCase();
+    if (w === 'نص ساعة') { n = 30; unit = 'min'; }
+    else if (w === 'ربع ساعة') { n = 15; unit = 'min'; }
+    else if (w === 'ساعة') unit = 'hour';
+    else if (w === 'دقيقة') unit = 'min';
+    if (unit === 'ساعتين') n = 2;
+    const hours = /^(hour|hr|ساع)/.test(unit);
+    const ms = (hours ? n * 60 : n) * 60_000;
+    if (ms > 0 && ms <= 48 * 3_600_000) at = new Date(now.getTime() + ms);
+  }
+  if (!at) {
+    const clock = t.match(/(?:at|الساعة|الساعه)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|ص|م)?/i);
+    if (clock) {
+      let h = Number(clock[1]); const m = Number(clock[2] || 0); const ap = (clock[3] || '').toLowerCase();
+      if ((ap === 'pm' || ap === 'م') && h < 12) h += 12;
+      if ((ap === 'am' || ap === 'ص') && h === 12) h = 0;
+      if (h <= 23 && m <= 59) {
+        at = new Date(now); at.setHours(h, m, 0, 0);
+        if (at <= now) at.setDate(at.getDate() + 1);
+      }
+    }
+  }
+  if (!at) return null;
+  const what = t
+    .replace(/(remind me|reminder|ذكرني|فكرني)/ig, '')
+    .replace(/(?:in|after|بعد)\s+(\d+|an?|ساعة|نص ساعة|ربع ساعة|دقيقة)\s*(minutes?|mins?|hours?|hrs?|دقيقة|دقايق|دقائق|ساعة|ساعات|ساعتين)?/i, '')
+    .replace(/(?:at|الساعة|الساعه)\s*\d{1,2}(?::\d{2})?\s*(am|pm|ص|م)?/i, '')
+    .replace(/\b(to|that)\b/ig, ' ').replace(/\s+/g, ' ').trim();
+  return { id: `r${at.getTime()}`, text: (what || 'your reminder').slice(0, 100), at: at.getTime() };
+}
+
+export function dueReminders(list, now = Date.now()) {
+  return list.filter((r) => r.at <= now);
+}
+
+export function reminderConfirm(r, { lang }) {
+  const when = new Date(r.at).toLocaleTimeString(lang === 'ar' ? 'ar-EG' : 'en-US', { hour: '2-digit', minute: '2-digit' });
+  return lang === 'ar' ? `تمام يا حبيبي، هفكرك الساعة ${when}: ${r.text} ⏰💜` : `Okay love, I'll remind you at ${when}: ${r.text} ⏰💜`;
+}
+export function reminderFire(r, { name, lang }) {
+  return lang === 'ar' ? `⏰ يا ${name}، ميعاد التذكير: ${r.text} 💜` : `⏰ ${name}, your reminder: ${r.text} 💜`;
+}
+
+export function greetingFor(hour, { name, lang, streak }) {
+  const part = hour < 5 ? 'late' : hour < 12 ? 'morning' : hour < 18 ? 'day' : 'evening';
+  const en = { late: `It's late, ${name}… don't forget to rest 🌙`, morning: `Good morning, ${name}! ☀️ Ready for a lovely day?`, day: `Hi ${name}! 🌸 So happy you're here.`, evening: `Good evening, ${name} 🌆 How was your day?` };
+  const ar = { late: `الوقت اتأخر يا ${name}… متنساش ترتاح 🌙`, morning: `صباح الخير يا ${name}! ☀️ جاهز ليوم حلو؟`, day: `أهلاً يا ${name}! 🌸 مبسوطة إنك جيت.`, evening: `مساء الخير يا ${name} 🌆 يومك كان عامل إزاي؟` };
+  const base = (lang === 'ar' ? ar : en)[part];
+  const extra = streak >= 2 ? (lang === 'ar' ? ` ده اليوم ${streak} ورا بعض سوا 🔥` : ` That's ${streak} days in a row 🔥`) : '';
+  return base + extra;
+}

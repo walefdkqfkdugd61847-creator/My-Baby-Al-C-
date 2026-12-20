@@ -21,11 +21,11 @@ export async function checkAI() {
   }
 }
 
-export async function askAI({ messages, name, memory, summary, event, viewer, events }) {
+export async function askAI({ messages, name, memory, summary, event, viewer, events, persona }) {
   const r = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, name, memory, summary, event, viewer, events }),
+    body: JSON.stringify({ messages, name, memory, summary, event, viewer, events, persona }),
     signal: AbortSignal.timeout(25000),
   });
   if (!r.ok) {
