@@ -27,6 +27,14 @@ const MODEL = process.env.MBA_MODEL || (OR_KEY && !KEY ? 'anthropic/claude-sonne
 const EL_KEY = process.env.ELEVENLABS_API_KEY;
 const EL_VOICE = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM';
 const EL_BASE = process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io';
+// Microsoft Azure Speech (neural voices incl. Egyptian Arabic). Preferred over ElevenLabs when both are set.
+const AZ_KEY = process.env.AZURE_SPEECH_KEY;
+const AZ_REGION = (process.env.AZURE_SPEECH_REGION || '').replace(/[^a-z0-9-]/gi, '');
+const AZ_BASE = process.env.AZURE_SPEECH_BASE_URL || `https://${AZ_REGION}.tts.speech.microsoft.com`;
+const AZ_VOICE_AR = process.env.AZURE_VOICE_AR || 'ar-EG-SalmaNeural';
+const AZ_VOICE_EN = process.env.AZURE_VOICE_EN || 'en-US-AvaNeural';
+const AZ_ON = Boolean(AZ_KEY && AZ_REGION);
+const xmlEsc = (t) => t.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const anthropic = KEY ? new Anthropic({ apiKey: KEY }) : null;
 const client = anthropic || OR_KEY ? true : null; // truthy when any brain is configured
 
@@ -225,7 +233,7 @@ function send(res, status, body) {
 export async function handle(req, res) {
   req.url = (req.url || '/').split('?')[0];
   try {
-    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY), accounts: ACCOUNTS });
+    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY || AZ_ON), accounts: ACCOUNTS });
     if (!ACCOUNTS && req.url.startsWith('/api/auth') || !ACCOUNTS && req.url === '/api/sync') return send(res, 503, { error: 'Accounts are not available on this deployment.' });
     if (req.method === 'POST' && (req.url === '/api/auth/register' || req.url === '/api/auth/login')) {
       if (authLimited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
@@ -259,6 +267,32 @@ export async function handle(req, res) {
       u.state = state; u.updated = Date.now();
       saveUsers();
       return send(res, 200, { updated: u.updated });
+    }
+    if (req.method === 'POST' && req.url === '/api/tts' && AZ_ON) {
+      if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many requests.' });
+      const { text } = JSON.parse(await readBody(req, 3_000) || '{}');
+      const clean = String(text || '').slice(0, 400).trim();
+      if (!clean) return send(res, 400, { error: 'Nothing to say.' });
+      const ar = /[\u0600-\u06FF]/.test(clean);
+      const voice = ar ? AZ_VOICE_AR : AZ_VOICE_EN;
+      const ssml = `<speak version="1.0" xml:lang="${ar ? 'ar-EG' : 'en-US'}"><voice name="${xmlEsc(voice)}">${xmlEsc(clean)}</voice></speak>`;
+      const up = await fetch(`${AZ_BASE}/cognitiveservices/v1`, {
+        method: 'POST',
+        headers: { 'Ocp-Apim-Subscription-Key': AZ_KEY, 'Content-Type': 'application/ssml+xml', 'X-Microsoft-OutputFormat': 'audio-24khz-48kbitrate-mono-mp3', 'User-Agent': 'my-baby-ai' },
+        body: ssml,
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!up.ok) {
+        console.error('[tts:azure] upstream', up.status);
+        const hint = up.status === 401 || up.status === 403 ? 'Azure rejected the key. Check AZURE_SPEECH_KEY and that AZURE_SPEECH_REGION matches the region of the resource (for example westeurope).'
+          : up.status === 429 ? 'Azure Speech quota or rate limit reached.'
+          : up.status === 400 ? 'Azure rejected the request (check the voice names).'
+          : `Azure Speech error ${up.status}.`;
+        return send(res, 502, { error: hint, code: up.status });
+      }
+      const audio = Buffer.from(await up.arrayBuffer());
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
+      return res.end(audio);
     }
     if (req.method === 'POST' && req.url === '/api/tts') {
       if (!EL_KEY) return send(res, 503, { error: 'Premium voice is not configured on the server.' });
