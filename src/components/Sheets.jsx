@@ -339,7 +339,7 @@ export function EmotionsSheet({ mood, onPick, moodstats }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v3.1.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v3.2.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
