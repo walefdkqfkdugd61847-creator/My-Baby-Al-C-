@@ -57,6 +57,7 @@ export default function App() {
   const [toasts, setToasts] = useState([]);
   const [aiOn, setAiOn] = useState(false);
   const [ttsOn, setTtsOn] = useState(false);
+  const [accountsOn, setAccountsOn] = useState(true);
   const [modelEntries, setModelEntries] = useState(null);
   const [modelInfo, setModelInfo] = useState({ kind: null, error: '' });
   const timers = useRef([]);
@@ -222,6 +223,7 @@ export default function App() {
       const ok = Boolean(h.ai);
       setAiOn(ok);
       setTtsOn(Boolean(h.tts));
+      if (h.accounts === false) setAccountsOn(false);
       if (ok) toast('Claude is connected', 'She can now chat about anything ♡', '', 5000);
     });
     return () => { alive = false; };
@@ -478,7 +480,7 @@ export default function App() {
             />
           )}
           {sheet === 'Emotions' && <EmotionsSheet mood={mood} onPick={(n) => { pickMood(n); setSheet(null); }} />}
-          {sheet === 'Account' && <AccountSheet auth={auth} message={syncMsg} onAuth={doAuth} onSignOut={signOut} onSyncNow={syncNow} onLoadCloud={loadCloud} />}
+          {sheet === 'Account' && <AccountSheet accountsOn={accountsOn} auth={auth} message={syncMsg} onAuth={doAuth} onSignOut={signOut} onSyncNow={syncNow} onLoadCloud={loadCloud} />}
           {sheet === 'About' && <AboutSheet aiOn={aiOn} />}
         </Sheet>
       )}
