@@ -253,7 +253,18 @@ export async function handle(req, res) {
         body: JSON.stringify({ text: clean, model_id: 'eleven_multilingual_v2' }),
         signal: AbortSignal.timeout(20_000),
       });
-      if (!up.ok) { console.error('[tts] upstream', up.status); return send(res, 502, { error: 'Voice service unavailable.' }); }
+      if (!up.ok) {
+        const detail = await up.text().catch(() => '');
+        console.error('[tts] upstream', up.status, detail.slice(0, 300));
+        const d = detail.toLowerCase();
+        const hint = up.status === 401 ? 'ElevenLabs rejected the key. Make sure it is copied fully and has the "Text to Speech" permission enabled.'
+          : up.status === 402 || d.includes('paid_plan') || d.includes('payment') || d.includes('library voice') ? 'This voice needs a paid ElevenLabs plan. Pick a voice from "My Voices" / the default voices, or upgrade.'
+          : up.status === 404 || d.includes('voice_not_found') ? 'ElevenLabs could not find that Voice ID. Check ELEVENLABS_VOICE_ID (and add the voice to My Voices first).'
+          : up.status === 422 || up.status === 400 ? 'ElevenLabs rejected the request (check the Voice ID).'
+          : up.status === 429 || d.includes('quota') ? 'ElevenLabs quota or rate limit reached.'
+          : `ElevenLabs error ${up.status}.`;
+        return send(res, 502, { error: hint, code: up.status });
+      }
       const audio = Buffer.from(await up.arrayBuffer());
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
       return res.end(audio);
