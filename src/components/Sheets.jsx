@@ -160,7 +160,7 @@ export function SettingsSheet({ settings, setSettings, onReset, voices = [], tts
       {ttsOn && (
         <label className="check">
           <input type="checkbox" checked={settings.premiumVoice} onChange={(e) => setSettings((s) => ({ ...s, premiumVoice: e.target.checked }))} />
-          <span>Studio-quality voice (ElevenLabs, via your server)</span>
+          <span>Studio-quality voice (from your server)</span>
         </label>
       )}
       <label className="field">
@@ -339,7 +339,7 @@ export function EmotionsSheet({ mood, onPick, moodstats }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v3.0.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v3.1.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
