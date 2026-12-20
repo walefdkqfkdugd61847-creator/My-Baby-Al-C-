@@ -58,3 +58,10 @@ Meshopt-compressed GLBs are supported (`gltf-transform optimize --compress mesho
 - Long-term memory: older chat is folded into a short summary by Claude (`/api/summarize`) and sent with each request. See Memory sheet → "Our story so far".
 - Daily streak, 8 achievements, 6 outfits unlocked by level (Customization → Outfits). All stored on this device.
 - Not yet tested against the real Anthropic API (only a fake upstream).
+
+## v1.1.0 — voice
+- Auto-picks the most natural voice available (Edge "Natural"/"Online", macOS Premium, Google), Egyptian Arabic preferred for Arabic text.
+- Settings → Her voice: voice picker, speed, pitch, test button.
+- Speech is split into sentences with slight rhythm variation; emoji, *actions* and links are not read aloud.
+- Optional `Talking` clip loops while she speaks; `Kiss`/`Blow_Kiss` clips are used for kisses.
+- Best free result: open the app in Microsoft Edge.
