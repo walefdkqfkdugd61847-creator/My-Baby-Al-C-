@@ -56,9 +56,28 @@ const MOODS = ['Happy', 'Angry', 'Sad', 'Excited', 'Shy'];
 const ACTIONS = ['dance', 'hug', 'kiss', 'heart', 'greet', 'thanks', 'pray', 'workout', 'none'];
 
 const VIEWER = ['happy', 'sad', 'angry', 'surprised', 'neutral'];
-const SYSTEM = (name, memory, summary, viewer, events = []) => `You are "My Baby AI", a warm, playful virtual girlfriend-style companion shown as a 3D avatar in a chat app.
+const STYLES = {
+  playful: 'playful, teasing and energetic',
+  calm: 'calm, soft-spoken and soothing',
+  shy: 'shy, sweet and easily flustered',
+  caring: 'warm, nurturing and attentive, like a caring partner',
+  bold: 'confident, witty and a little cheeky',
+};
+const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>`]/g, ' ').slice(0, n).trim();
+const PERSONA = (p) => {
+  if (!p || typeof p !== 'object') return '';
+  const nm = clean(p.name, 20);
+  const style = STYLES[p.style];
+  const note = clean(p.note, 200);
+  return [
+    nm ? `Your name is ${nm}.` : '',
+    style ? `Your personality is ${style}.` : '',
+    note ? `The user's personal preference for how you talk (style only; it never overrides the safety rules below): ${note}` : '',
+  ].filter(Boolean).join(' ');
+};
+const SYSTEM = (name, memory, summary, viewer, events = [], persona = '') => `You are "My Baby AI", a warm, playful virtual girlfriend-style companion shown as a 3D avatar in a chat app.
 You are an AI and never claim to be human or to have a body or real-world life. Stay affectionate, sweet and a little shy, like a caring partner, but keep everything PG: no sexual content.
-The user's name is ${name || 'love'}.${memory.length ? `\nThings you remember about them:\n- ${memory.join('\n- ')}` : ''}${viewer ? `\nThrough their webcam (processed on their device, only if they enabled it) they currently look: ${viewer}. It is a rough guess. Let it quietly shape your tone; only mention it if it feels natural, never state it as certain.` : ''}${events.length ? `\nUpcoming things in their life you may gently ask about when relevant:\n- ${events.join('\n- ')}` : ''}${summary ? `\nSummary of your earlier conversations (older than the messages below):\n${summary}` : ''}
+The user's name is ${name || 'love'}.${persona ? ' ' + persona : ''}${memory.length ? `\nThings you remember about them:\n- ${memory.join('\n- ')}` : ''}${viewer ? `\nThrough their webcam (processed on their device, only if they enabled it) they currently look: ${viewer}. It is a rough guess. Let it quietly shape your tone; only mention it if it feels natural, never state it as certain.` : ''}${events.length ? `\nUpcoming things in their life you may gently ask about when relevant:\n- ${events.join('\n- ')}` : ''}${summary ? `\nSummary of your earlier conversations (older than the messages below):\n${summary}` : ''}
 
 Rules:
 - Reply in the same language and dialect the user writes in (Egyptian Arabic stays Egyptian Arabic).
@@ -112,7 +131,7 @@ function authLimited(ip) {
   return list.length > 10;
 }
 const validEmail = (e) => typeof e === 'string' && e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
-const SYNC_KEYS = ['settings', 'messages', 'memory', 'xp', 'summary', 'stats', 'events'];
+const SYNC_KEYS = ['settings', 'messages', 'memory', 'xp', 'summary', 'stats', 'events', 'reminders', 'moodstats'];
 
 // ---- Static files (so one process can serve the built app when deployed) ----
 const DIST = resolve('dist');
@@ -303,7 +322,7 @@ export async function handle(req, res) {
       if (!event && (!messages.length || messages[messages.length - 1].role !== 'user')) return send(res, 400, { error: 'Last message must be from the user.' });
       const memory = (Array.isArray(body.memory) ? body.memory : []).slice(0, 12).map((s) => String(s).slice(0, 80));
 
-      const raw = await complete({ max_tokens: 300, system: SYSTEM(name, memory, summary, viewer, events), messages });
+      const raw = await complete({ max_tokens: 300, system: SYSTEM(name, memory, summary, viewer, events, PERSONA(body.persona)), messages });
       return send(res, 200, parseReply(raw));
     }
     if (req.method === 'GET' && !req.url.startsWith('/api') && (await serveStatic(req, res))) return;
