@@ -154,12 +154,12 @@ export default function App() {
       events: eventsForPrompt(events),
     })
       .then((r) => { setTyping(false); pushAvatar({ ...r, xp: 6 }); })
-      .catch(() => {
+      .catch((e) => {
         setTyping(false);
         pushAvatar(local());
         if (!aiWarned.current) {
           aiWarned.current = true;
-          toast('AI is offline', 'Using the built-in phrases for now.', 'warn');
+          toast('AI is offline', e?.message || 'Using the built-in phrases for now.', 'warn', 12000);
         }
       });
   }
