@@ -65,3 +65,17 @@ Meshopt-compressed GLBs are supported (`gltf-transform optimize --compress mesho
 - Speech is split into sentences with slight rhythm variation; emoji, *actions* and links are not read aloud.
 - Optional `Talking` clip loops while she speaks; `Kiss`/`Blow_Kiss` clips are used for kisses.
 - Best free result: open the app in Microsoft Edge.
+
+## v2.0.0 — Glass Prime
+- **Design:** frosted-glass theme (`src/glass.css`), time-of-day light in the room (morning / day / dusk / night).
+- **Camera mood (opt-in):** tick "Let her notice my mood" in the camera panel (needs face tracking). MediaPipe blendshapes → happy / sad / angry / surprised, all on-device. Claude gets only the word; she checks in when you look sad or upset (max once / 2 min).
+- **Memory:** plans you mention ("I have an exam tomorrow", "عندي امتحان بكرة") are remembered and she asks how it went; gentle nudge after 5 quiet minutes.
+- **Accounts + sync:** optional email/password (scrypt) on your own server; syncs chat, memory, progress, settings. Stored in `data/users.json`.
+- **Deploy:** `npm run build && npm start` serves the app + API on one port. `Dockerfile` included (mount a volume on /app/data, set `AUTH_SECRET`, use HTTPS).
+- **Voice:** optional ElevenLabs studio voice via the server (`ELEVENLABS_API_KEY`); browser voices remain the free default.
+- **Arabic UI:** switch language in Settings; main screens are translated, text flows right-to-left.
+- **Performance:** Settings → Graphics quality → Light.
+- **Tests:** `npm test` (13 tests: events, emotion, voice, streak, clips, server parsing).
+
+### Not verified
+Real Anthropic and ElevenLabs keys, a real 67 MB model on a phone, real webcam emotion accuracy, an actual cloud deployment.
