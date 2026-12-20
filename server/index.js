@@ -8,6 +8,9 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from '
 import { readFile } from 'node:fs/promises';
 import { scryptSync, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { tmpdir } from 'node:os';
+import { unlink } from 'node:fs/promises';
+import { EdgeTTS } from 'node-edge-tts';
 
 // Minimal .env loader (no extra dependency). Real environment variables win.
 if (existsSync('.env')) {
@@ -34,6 +37,27 @@ const AZ_BASE = process.env.AZURE_SPEECH_BASE_URL || `https://${AZ_REGION}.tts.s
 const AZ_VOICE_AR = process.env.AZURE_VOICE_AR || 'ar-EG-SalmaNeural';
 const AZ_VOICE_EN = process.env.AZURE_VOICE_EN || 'en-US-AvaNeural';
 const AZ_ON = Boolean(AZ_KEY && AZ_REGION);
+// Free fallback voice: the same neural voices Microsoft Edge uses, no key and no card. It is an unofficial
+// endpoint, so a circuit breaker stops trying for 10 minutes after repeated failures. FREE_VOICE=off disables it.
+const EDGE_ON = process.env.FREE_VOICE !== 'off';
+let edgeFails = 0, edgePausedUntil = 0;
+const edgeAvailable = () => EDGE_ON && Date.now() > edgePausedUntil;
+async function edgeSpeak(text, ar) {
+  const file = join(tmpdir(), `mba-${randomBytes(6).toString('hex')}.mp3`);
+  try {
+    const tts = new EdgeTTS({ voice: ar ? (process.env.EDGE_VOICE_AR || 'ar-EG-SalmaNeural') : (process.env.EDGE_VOICE_EN || 'en-US-AvaNeural'), lang: ar ? 'ar-EG' : 'en-US', outputFormat: 'audio-24khz-48kbitrate-mono-mp3', timeout: 8000 });
+    await tts.ttsPromise(text, file);
+    const data = await readFile(file);
+    if (data.length < 200) throw new Error('empty audio');
+    edgeFails = 0;
+    return data;
+  } catch (e) {
+    if (++edgeFails >= 3) { edgePausedUntil = Date.now() + 10 * 60_000; edgeFails = 0; console.error('[tts:edge] paused for 10 min:', e?.message); }
+    throw e;
+  } finally {
+    unlink(file).catch(() => {});
+  }
+}
 const xmlEsc = (t) => t.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const anthropic = KEY ? new Anthropic({ apiKey: KEY }) : null;
 const client = anthropic || OR_KEY ? true : null; // truthy when any brain is configured
@@ -233,7 +257,7 @@ function send(res, status, body) {
 export async function handle(req, res) {
   req.url = (req.url || '/').split('?')[0];
   try {
-    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY || AZ_ON), accounts: ACCOUNTS });
+    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY || AZ_ON || EDGE_ON), accounts: ACCOUNTS });
     if (!ACCOUNTS && req.url.startsWith('/api/auth') || !ACCOUNTS && req.url === '/api/sync') return send(res, 503, { error: 'Accounts are not available on this deployment.' });
     if (req.method === 'POST' && (req.url === '/api/auth/register' || req.url === '/api/auth/login')) {
       if (authLimited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
@@ -294,8 +318,21 @@ export async function handle(req, res) {
       res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
       return res.end(audio);
     }
+    if (req.method === 'POST' && req.url === '/api/tts' && !EL_KEY && edgeAvailable()) {
+      if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many requests.' });
+      const { text } = JSON.parse(await readBody(req, 3_000) || '{}');
+      const clean = String(text || '').slice(0, 400).trim();
+      if (!clean) return send(res, 400, { error: 'Nothing to say.' });
+      try {
+        const audio = await edgeSpeak(clean, /[\u0600-\u06FF]/.test(clean));
+        res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
+        return res.end(audio);
+      } catch {
+        return send(res, 502, { error: 'The free voice service did not answer. Using your browser voice instead.' });
+      }
+    }
     if (req.method === 'POST' && req.url === '/api/tts') {
-      if (!EL_KEY) return send(res, 503, { error: 'Premium voice is not configured on the server.' });
+      if (!EL_KEY) return send(res, 503, { error: EDGE_ON ? 'The free voice service is resting for a few minutes. Using your browser voice.' : 'Premium voice is not configured on the server.' });
       if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many requests.' });
       const { text } = JSON.parse(await readBody(req, 3_000) || '{}');
       const clean = String(text || '').slice(0, 400).trim();
