@@ -1,6 +1,15 @@
 // Talks to the local backend (server/index.js). The API key never reaches the browser.
 // Every function fails soft: callers fall back to the local phrase engine.
 
+export async function checkServer() {
+  try {
+    const r = await fetch('/api/health', { signal: AbortSignal.timeout(2500) });
+    return r.ok ? await r.json() : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function checkAI() {
   try {
     const r = await fetch('/api/health', { signal: AbortSignal.timeout(2500) });
@@ -12,11 +21,11 @@ export async function checkAI() {
   }
 }
 
-export async function askAI({ messages, name, memory, summary, event }) {
+export async function askAI({ messages, name, memory, summary, event, viewer, events }) {
   const r = await fetch('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, name, memory, summary, event }),
+    body: JSON.stringify({ messages, name, memory, summary, event, viewer, events }),
     signal: AbortSignal.timeout(25000),
   });
   if (!r.ok) {

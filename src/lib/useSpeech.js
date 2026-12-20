@@ -4,7 +4,7 @@ import { pickVoice, cleanForSpeech, chunkSentences, langOf } from './voice.js';
 // Browser voice: SpeechRecognition (mic -> text) and speechSynthesis (text -> voice).
 // Both are optional browser features; `supported` tells the UI whether the mic works.
 // Audio is handled by the browser's own speech services — this app stores nothing.
-export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, pitch = 1.05 }) {
+export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, pitch = 1.05, premium = false }) {
   const recRef = useRef(null);
   const onResultRef = useRef(onResult);
   const [listening, setListening] = useState(false);
@@ -59,10 +59,49 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
   useEffect(() => { opts.current = { voiceName, rate, pitch }; }, [voiceName, rate, pitch]);
   const queueId = useRef(0);
 
+  const audioRef = useRef(null);
+  const premiumRef = useRef(premium);
+  useEffect(() => { premiumRef.current = premium; }, [premium]);
+
+  // Optional studio-quality voice from the server (ElevenLabs). Falls back to the browser voice on any error.
+  const speakPremium = useCallback(async (clean, id, fallback) => {
+    try {
+      const r = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: clean }),
+        signal: AbortSignal.timeout(22000),
+      });
+      if (!r.ok) throw new Error('tts ' + r.status);
+      const url = URL.createObjectURL(await r.blob());
+      if (queueId.current !== id) { URL.revokeObjectURL(url); return; }
+      const a = new Audio(url);
+      audioRef.current = a;
+      a.onplay = () => setSpeaking(true);
+      const done = () => { URL.revokeObjectURL(url); if (queueId.current === id) setSpeaking(false); };
+      a.onended = done; a.onerror = done;
+      await a.play();
+    } catch {
+      if (queueId.current === id) fallback();
+    }
+  }, []);
+
   const speak = useCallback((text) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (typeof window === 'undefined') return;
     const clean = cleanForSpeech(text);
     if (!clean) return;
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+    if (premiumRef.current) {
+      const id = ++queueId.current;
+      window.speechSynthesis?.cancel();
+      speakPremium(clean, id, () => speakBrowser(clean));
+      return;
+    }
+    speakBrowser(clean);
+  }, [speakPremium]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function speakBrowser(clean) {
+    if (!('speechSynthesis' in window)) return;
     const synth = window.speechSynthesis;
     synth.cancel();
     const id = ++queueId.current;
@@ -81,10 +120,11 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
       u.onerror = () => { if (queueId.current === id) setSpeaking(false); };
       synth.speak(u);
     });
-  }, []);
+  }
 
   const cancelSpeak = useCallback(() => {
     queueId.current++;
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
     try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
     setSpeaking(false);
   }, []);
