@@ -3,7 +3,7 @@ import { useT } from '../lib/i18n.js';
 import FaceIcon from './FaceIcon.jsx';
 import { MODEL_ACCEPT } from '../lib/modelLoader.js';
 import { MOODS } from '../lib/brain.js';
-import { OUTFITS, ACHIEVEMENTS } from '../lib/progress.js';
+import { OUTFITS, ROOMS, ACHIEVEMENTS } from '../lib/progress.js';
 
 export const HAIR_COLORS = ['#17101f', '#4a2a1a', '#7a3b2e', '#c9a063', '#7a2bd6', '#d63a9a'];
 export const OUTFIT_COLORS = ['#1c1426', '#3a1d6e', '#6a2bd6', '#c02a8c', '#1f6b8a', '#2c2c34'];
@@ -33,7 +33,7 @@ const KIND_NOTE = {
   obj: 'OBJ: a static mesh (no skeleton), so she sways, bounces and turns as one piece.',
 };
 
-export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, hasSaved, onPickModel, onRemoveModel }) {
+export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, hasRoom = false, onPickRoom, onRemoveRoom, hasSaved, onPickModel, onRemoveModel }) {
   const t = useT();
   return (
     <>
@@ -58,6 +58,24 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, ha
 
       <h4>{t('Hair color')}</h4>
       <Swatches label="Hair color" colors={HAIR_COLORS} value={settings.hair} onPick={(hair) => setSettings((s) => ({ ...s, hair }))} />
+      <h4>{t('Room')}</h4>
+      <div className="outfits">
+        {ROOMS.map((r) => {
+          const locked = level < r.level;
+          return (
+            <button key={r.id} disabled={locked} className={settings.room === r.id ? 'on' : ''} onClick={() => setSettings((st) => ({ ...st, room: r.id }))}>
+              <i style={{ background: 'linear-gradient(135deg,#5a1fc9,#12062a)', filter: r.filter }} />
+              <span>{r.name}</span>
+              <small>{locked ? `🔒 Level ${r.level}` : 'Unlocked'}</small>
+            </button>
+          );
+        })}
+      </div>
+      <label className="file-btn">
+        {t('Use my own room image')}
+        <input type="file" accept="image/*" onChange={(e) => { onPickRoom(e.target.files); e.target.value = ''; }} />
+      </label>
+      {hasRoom && <button className="link-btn" onClick={onRemoveRoom}>{t('Remove my room image')}</button>}
       <h4>{t('Outfits')}</h4>
       <div className="outfits">
         {OUTFITS.map((o) => {
@@ -111,6 +129,25 @@ export function SettingsSheet({ settings, setSettings, onReset, voices = [], tts
           <option value="glass">Glass Prime (frosted)</option>
         </select>
       </label>
+      <h4>{t('Her personality')}</h4>
+      <label className="field">
+        <span>{t('Her name')}</span>
+        <input value={settings.herName} maxLength={20} placeholder="My Baby AI" onChange={(e) => setSettings((s) => ({ ...s, herName: e.target.value }))} />
+      </label>
+      <label className="field">
+        <span>{t('Style')}</span>
+        <select value={settings.herStyle} onChange={(e) => setSettings((s) => ({ ...s, herStyle: e.target.value }))}>
+          <option value="caring">Caring</option>
+          <option value="playful">Playful</option>
+          <option value="calm">Calm</option>
+          <option value="shy">Shy</option>
+          <option value="bold">Bold &amp; witty</option>
+        </select>
+      </label>
+      <label className="field">
+        <span>{t('Anything else about how she should talk?')}</span>
+        <input value={settings.herNote} maxLength={200} placeholder="e.g. call me habibi, keep replies short" onChange={(e) => setSettings((s) => ({ ...s, herNote: e.target.value }))} />
+      </label>
       <h4>{t('Performance')}</h4>
       <label className="field">
         <span>{t('Graphics quality')}</span>
@@ -151,7 +188,7 @@ export function SettingsSheet({ settings, setSettings, onReset, voices = [], tts
   );
 }
 
-export function MemorySheet({ memory, summary, events = [], onDropEvent, stats, level, onForget, onClear, onClearSummary }) {
+export function MemorySheet({ memory, summary, events = [], onDropEvent, reminders = [], onDropReminder, stats, level, onForget, onClear, onClearSummary }) {
   const t = useT();
   const done = new Set(stats.done);
   return (
@@ -180,6 +217,16 @@ export function MemorySheet({ memory, summary, events = [], onDropEvent, stats, 
             ))}
           </ul>
           <button className="danger" onClick={onClear}>{t('Forget all facts')}</button>
+        </>
+      )}
+      {reminders.length > 0 && (
+        <>
+          <h4>⏰ Reminders</h4>
+          <ul className="memory">
+            {reminders.map((r) => (
+              <li key={r.id}><span>{new Date(r.at).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' })} — {r.text}</span><button onClick={() => onDropReminder(r.id)}>Remove</button></li>
+            ))}
+          </ul>
         </>
       )}
       {events.length > 0 && (
@@ -237,8 +284,45 @@ export function AccountSheet({ accountsOn = true, auth, message, onAuth, onSignO
   );
 }
 
-export function EmotionsSheet({ mood, onPick }) {
+export function weekOf(moodstats, now = new Date()) {
+  const out = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(now); d.setDate(d.getDate() - i);
+    const k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const r = moodstats[k];
+    out.push({ key: k, label: d.toLocaleDateString([], { weekday: 'short' }), avg: r ? Math.round(r.sum / r.n) : null, moods: r?.moods || {} });
+  }
+  return out;
+}
+
+function MoodChart({ moodstats }) {
+  const t = useT();
+  const week = weekOf(moodstats || {});
+  const totals = {};
+  week.forEach((d) => Object.entries(d.moods).forEach(([m, n]) => { totals[m] = (totals[m] || 0) + n; }));
+  const top = Object.entries(totals).sort((a, b) => b[1] - a[1])[0];
   return (
+    <section className="moodchart">
+      <h4>{t('Her mood this week')}</h4>
+      <div className="bars" role="img" aria-label="Average mood score for each of the last 7 days">
+        {week.map((d) => (
+          <div key={d.key} className="bar">
+            <span className="val">{d.avg ?? ''}</span>
+            <i style={{ height: `${d.avg ?? 0}%` }} className={d.avg == null ? 'empty' : ''} />
+            <small>{d.label}</small>
+          </div>
+        ))}
+      </div>
+      <p className="hint">{top ? `${t('Most common')}: ${t(top[0])}` : t('Chat with her to start the chart.')}</p>
+    </section>
+  );
+}
+
+export function EmotionsSheet({ mood, onPick, moodstats }) {
+  const t = useT();
+  return (
+    <>
+    <MoodChart moodstats={moodstats} />
     <div className="emo-grid">
       {MOODS.map((m) => (
         <button key={m.name} className={mood === m.name ? 'active' : ''} onClick={() => onPick(m.name)}>
@@ -248,13 +332,14 @@ export function EmotionsSheet({ mood, onPick }) {
         </button>
       ))}
     </div>
+    </>
   );
 }
 
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v2.3.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v3.0.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'

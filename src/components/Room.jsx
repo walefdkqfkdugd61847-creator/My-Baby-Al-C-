@@ -15,12 +15,12 @@ export function timePhase(d = new Date()) {
   return 'night';
 }
 
-export default function Room() {
+export default function Room({ filter = '', src = '' }) {
   const [phase, setPhase] = useState(timePhase());
   useEffect(() => { const t = setInterval(() => setPhase(timePhase()), 60_000); return () => clearInterval(t); }, []);
   return (
     <div className={`room phase-${phase}`} aria-hidden="true">
-      <img className="room-photo" src={`${import.meta.env.BASE_URL}room.jpg`} alt="" decoding="async" onLoad={(e) => e.currentTarget.parentElement.classList.add('has-photo')} onError={(e) => e.currentTarget.remove()} />
+      <img className="room-photo" src={src || `${import.meta.env.BASE_URL}room.jpg`} style={{ filter: `brightness(.72) saturate(1.1) ${filter}` }} alt="" decoding="async" onLoad={(e) => e.currentTarget.parentElement.classList.add('has-photo')} onError={(e) => e.currentTarget.remove()} />
       <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
         <defs>
           <radialGradient id="wall" cx="50%" cy="48%" r="75%">

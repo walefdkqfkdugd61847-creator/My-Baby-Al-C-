@@ -9,7 +9,7 @@ function Wave({ active }) {
   );
 }
 
-export default function Dock({ cameraOn, cameraOpen, onCamera, listening, onMic, voiceOn, onVoice, onGift }) {
+export default function Dock({ cameraOn, cameraOpen, onCamera, listening, onMic, voiceOn, onVoice, onGift, live = false, onLive }) {
   const t = useT();
   return (
     <div className="dock">
@@ -24,6 +24,7 @@ export default function Dock({ cameraOn, cameraOpen, onCamera, listening, onMic,
           <Mic size={46} strokeWidth={1.8} />
         </button>
         <span>{listening ? t('Listening…') : t('Talk to Her')}</span>
+        <button className={`live-chip ${live ? 'on' : ''}`} onClick={onLive} aria-pressed={live}>● {t('Live')}</button>
       </div>
       <Wave active={listening} />
       <button className={`dock-btn ${voiceOn ? 'on' : ''}`} onClick={onVoice} aria-pressed={voiceOn}>

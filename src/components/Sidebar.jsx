@@ -1,11 +1,11 @@
-import { Home, MessageCircle, Smile, Box, Settings, Palette, Brain, Info, Crown, UserRound } from 'lucide-react';
+import { Home, MessageCircle, Smile, Box, Settings, Palette, Brain, Info, Crown, UserRound, Gamepad2 } from 'lucide-react';
 import FaceIcon from './FaceIcon.jsx';
 import { useT } from '../lib/i18n.js';
 
 
 export const NAV = [
   [Home, 'Home'], [MessageCircle, 'Chat'], [Smile, 'Emotions'], [Box, '3D Avatar'],
-  [Settings, 'Settings'], [Palette, 'Customization'], [Brain, 'Memory'], [UserRound, 'Account'], [Info, 'About'],
+  [Settings, 'Settings'], [Palette, 'Customization'], [Brain, 'Memory'], [Gamepad2, 'Games'], [UserRound, 'Account'], [Info, 'About'],
 ];
 
 export default function Sidebar({ active, onNavigate, open, name, level, xpPct }) {
