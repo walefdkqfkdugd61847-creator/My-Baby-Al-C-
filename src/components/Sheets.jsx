@@ -81,7 +81,8 @@ export function CustomizeSheet({ settings, setSettings, modelInfo, level = 1, ha
   );
 }
 
-export function SettingsSheet({ settings, setSettings, onReset }) {
+export function SettingsSheet({ settings, setSettings, onReset, voices = [], onTestVoice }) {
+  const best = (voices || []).filter((v) => /natural|neural|premium|enhanced|google/i.test(v.name)).length;
   return (
     <>
       <label className="field">
@@ -99,6 +100,26 @@ export function SettingsSheet({ settings, setSettings, onReset }) {
         <input type="checkbox" checked={settings.voiceReplies} onChange={(e) => setSettings((s) => ({ ...s, voiceReplies: e.target.checked }))} />
         <span>Speak her replies out loud</span>
       </label>
+      <h4>Her voice</h4>
+      <label className="field">
+        <span>Voice</span>
+        <select value={settings.voiceName} onChange={(e) => setSettings((s) => ({ ...s, voiceName: e.target.value }))}>
+          <option value="">Automatic (best available)</option>
+          {voices.map((v) => <option key={v.name + v.lang} value={v.name}>{v.name} · {v.lang}</option>)}
+        </select>
+      </label>
+      <label className="field">
+        <span>Speed {settings.voiceRate.toFixed(2)}</span>
+        <input type="range" min="0.7" max="1.3" step="0.05" value={settings.voiceRate} onChange={(e) => setSettings((s) => ({ ...s, voiceRate: Number(e.target.value) }))} />
+      </label>
+      <label className="field">
+        <span>Pitch {settings.voicePitch.toFixed(2)}</span>
+        <input type="range" min="0.8" max="1.4" step="0.05" value={settings.voicePitch} onChange={(e) => setSettings((s) => ({ ...s, voicePitch: Number(e.target.value) }))} />
+      </label>
+      <button className="file-btn" onClick={onTestVoice}>▶ Test her voice</button>
+      <p className="hint">
+        {voices.length === 0 ? 'No voices found in this browser.' : best ? 'Natural-sounding voices found — Automatic picks the best one.' : 'Only basic voices found. For a much more human voice, open the app in Microsoft Edge (free “Natural” voices, including Egyptian Arabic) or install better voices in your system settings.'}
+      </p>
       <p className="hint">Typed messages are answered in the language you write in.</p>
       <button className="danger" onClick={onReset}>Reset chat, memory and settings</button>
     </>
@@ -161,7 +182,7 @@ export function EmotionsSheet({ mood, onPick }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v1.0.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v1.1.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
