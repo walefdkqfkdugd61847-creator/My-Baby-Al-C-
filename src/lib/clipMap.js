@@ -10,7 +10,8 @@ export const CLIP_MAP = {
   greet: ['greeting', 'wave', 'hello'],
   heart: ['greeting', 'clapping'],
   thanks: ['bow'],
-  kiss: ['bow', 'greeting'],
+  talk: ['talking', 'talk', 'speak'],
+  kiss: ['kiss', 'blowkiss', 'bow', 'greeting'],
   gift: ['clapping', 'bow'],
   hug: ['interact', 'hug', 'greeting'],
   dance: ['jumpingjacks', 'kickspin', 'backflip', 'dance'], // one of these, at random

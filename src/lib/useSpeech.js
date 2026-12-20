@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { pickVoice, cleanForSpeech, chunkSentences, langOf } from './voice.js';
 
 // Browser voice: SpeechRecognition (mic -> text) and speechSynthesis (text -> voice).
 // Both are optional browser features; `supported` tells the UI whether the mic works.
 // Audio is handled by the browser's own speech services — this app stores nothing.
-export function useSpeech({ lang = 'en-US', onResult }) {
+export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, pitch = 1.05 }) {
   const recRef = useRef(null);
   const onResultRef = useRef(onResult);
   const [listening, setListening] = useState(false);
@@ -44,23 +45,46 @@ export function useSpeech({ lang = 'en-US', onResult }) {
     }
   }, [Ctor, lang]);
 
+  const [voices, setVoices] = useState([]);
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const load = () => setVoices(window.speechSynthesis.getVoices());
+    load();
+    window.speechSynthesis.addEventListener?.('voiceschanged', load);
+    return () => window.speechSynthesis.removeEventListener?.('voiceschanged', load);
+  }, []);
+  const voicesRef = useRef(voices);
+  useEffect(() => { voicesRef.current = voices; }, [voices]);
+  const opts = useRef({ voiceName, rate, pitch });
+  useEffect(() => { opts.current = { voiceName, rate, pitch }; }, [voiceName, rate, pitch]);
+  const queueId = useRef(0);
+
   const speak = useCallback((text) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    // Strip emoji so the voice doesn't read them out.
-    const clean = text.replace(/[\p{Extended_Pictographic}\u200d\ufe0f*~]/gu, '').trim();
+    const clean = cleanForSpeech(text);
     if (!clean) return;
-    window.speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(clean);
-    u.lang = /[\u0600-\u06FF]/.test(clean) ? 'ar-SA' : 'en-US';
-    u.pitch = 1.25;
-    u.rate = 1;
-    u.onstart = () => setSpeaking(true);
-    u.onend = () => setSpeaking(false);
-    u.onerror = () => setSpeaking(false);
-    window.speechSynthesis.speak(u);
+    const synth = window.speechSynthesis;
+    synth.cancel();
+    const id = ++queueId.current;
+    const l = langOf(clean);
+    const voice = pickVoice(voicesRef.current, l, opts.current.voiceName);
+    const chunks = chunkSentences(clean);
+    chunks.forEach((chunk, i) => {
+      const u = new SpeechSynthesisUtterance(chunk);
+      if (voice) { u.voice = voice; u.lang = voice.lang; } else u.lang = l === 'ar' ? 'ar-EG' : 'en-US';
+      // Tiny variation per sentence keeps it from sounding like a metronome.
+      u.rate = Math.min(1.4, Math.max(0.6, opts.current.rate * (1 + (i % 2 ? 0.02 : -0.02))));
+      u.pitch = Math.min(1.6, Math.max(0.6, opts.current.pitch + (chunk.endsWith('?') ? 0.08 : 0)));
+      if (i === 0) u.onstart = () => setSpeaking(true);
+      const last = i === chunks.length - 1;
+      u.onend = () => { if (last && queueId.current === id) setSpeaking(false); };
+      u.onerror = () => { if (queueId.current === id) setSpeaking(false); };
+      synth.speak(u);
+    });
   }, []);
 
   const cancelSpeak = useCallback(() => {
+    queueId.current++;
     try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
     setSpeaking(false);
   }, []);
@@ -70,5 +94,5 @@ export function useSpeech({ lang = 'en-US', onResult }) {
     try { window.speechSynthesis?.cancel(); } catch { /* ignore */ }
   }, []);
 
-  return { supported, listening, speaking, error, start, stop, speak, cancelSpeak };
+  return { supported, listening, speaking, error, voices, start, stop, speak, cancelSpeak };
 }
