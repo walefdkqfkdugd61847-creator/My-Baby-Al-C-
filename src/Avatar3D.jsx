@@ -416,7 +416,7 @@ export default function Avatar3D({
     const headDelta = new THREE.Quaternion();
     let model = null, vrm = null, mixer = null, headBone = null, headBase = null, headAnimated = false;
     let idleAction = null, currentAction = null, lastActionStart = 0, lastFrame = performance.now();
-    let clipList = [], holding = false, lastMood = null;
+    let clipList = [], holding = false, lastMood = null, lastSp = false, talking = false;
     const morphMeshes = [];
     const clipByName = {};
     const vb = {}; // VRM humanoid bones (normalized rig)
@@ -545,9 +545,27 @@ export default function Avatar3D({
         mixer.addEventListener('finished', done);
       }
     };
+    // Looping talking clip while she speaks (only if the model has one and nothing else is playing).
+    const setTalking = (on) => {
+      if (!mixer) return;
+      const clip = pickClip(clipList, 'talk');
+      if (!clip) return;
+      if (on && !holding && (currentAction === idleAction || !currentAction)) {
+        const next = mixer.clipAction(clip);
+        next.reset().setLoop(THREE.LoopRepeat, Infinity);
+        if (currentAction && currentAction !== next) currentAction.fadeOut(0.3);
+        next.fadeIn(0.3).play();
+        currentAction = next;
+        talking = true;
+        container.dataset.clip = clip.name;
+      } else if (!on && talking) {
+        talking = false;
+        if (currentAction && currentAction.getClip() === clip) toIdle();
+      }
+    };
     const playGesture = (type) => {
       const clip = pickClip(clipList, type);
-      if (clip) playClip(clip, false);
+      if (clip) { talking = false; playClip(clip, false); }
     };
     const playMood = (mood) => {
       const clip = pickClip(clipList, mood);
@@ -670,7 +688,8 @@ export default function Avatar3D({
       if (model) {
         const dt = Math.min((now - lastFrame) / 1000, 0.1);
         lastFrame = now;
-        if (mixer && m !== lastMood) { lastMood = m; playMood(m); }
+        if (mixer && m !== lastMood) { lastMood = m; talking = false; playMood(m); }
+        if (mixer && sp !== lastSp) { lastSp = sp; setTalking(sp); }
         if (a && a.start !== lastActionStart) { lastActionStart = a.start; playGesture(a.type); }
         // undo last frame's head offset so it never accumulates on top of an animated head
         if (headBone && headDelta) headBone.quaternion.multiply(headDelta.clone().invert());

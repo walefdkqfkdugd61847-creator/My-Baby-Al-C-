@@ -18,7 +18,7 @@ import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './li
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
-const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426' };
+const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05 };
 const WELCOME = [{ id: 'welcome', from: 'avatar', text: 'Hi my love! 💗 How are you today? 😊' }];
 const NOTIFS = [
   { id: 'n1', icon: '💜', title: 'Welcome back!', body: 'She missed you.', read: false },
@@ -92,6 +92,9 @@ export default function App() {
 
   const speech = useSpeech({
     lang: settings.lang,
+    voiceName: settings.voiceName,
+    rate: settings.voiceRate,
+    pitch: settings.voicePitch,
     onResult: (t) => send(t),
   });
 
@@ -345,7 +348,7 @@ export default function App() {
               onRemoveModel={removeModel}
             />
           )}
-          {sheet === 'Settings' && <SettingsSheet settings={settings} setSettings={setSettings} onReset={resetAll} />}
+          {sheet === 'Settings' && <SettingsSheet settings={settings} setSettings={setSettings} onReset={resetAll} voices={speech.voices} onTestVoice={() => speech.speak(lang === 'ar' ? 'أهلاً يا حبيبي، ده صوتي الجديد. عاجبك؟' : 'Hi my love, this is my voice. Do you like it?')} />}
           {sheet === 'Memory' && (
             <MemorySheet
               memory={memory}
