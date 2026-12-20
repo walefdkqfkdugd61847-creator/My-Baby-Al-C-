@@ -194,10 +194,13 @@ export function MemorySheet({ memory, summary, events = [], onDropEvent, stats, 
   );
 }
 
-export function AccountSheet({ auth, message, onAuth, onSignOut, onSyncNow, onLoadCloud }) {
+export function AccountSheet({ accountsOn = true, auth, message, onAuth, onSignOut, onSyncNow, onLoadCloud }) {
   const t = useT();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  if (!accountsOn) {
+    return <p className="hint">Accounts and cloud sync need a server with a writable disk (for example your own computer, a VPS or Docker). They are switched off on serverless hosts such as Vercel, where your data stays in this browser.</p>;
+  }
   if (auth) {
     return (
       <>
@@ -244,7 +247,7 @@ export function EmotionsSheet({ mood, onPick }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v2.0.0 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v2.0.1 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
