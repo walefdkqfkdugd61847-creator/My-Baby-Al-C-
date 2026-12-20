@@ -9,28 +9,32 @@ import Dock from './components/Dock.jsx';
 import { Hearts, Burst } from './components/Hearts.jsx';
 import { MoodCard, QuickActions, Reactions } from './components/Panels.jsx';
 import { Toasts, Sheet } from './components/Overlays.jsx';
+import { GamesSheet } from './components/Games.jsx';
+import { gameLine } from './lib/games.js';
 import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet, AccountSheet } from './components/Sheets.jsx';
 import { usePersisted, uid, clamp } from './lib/store.js';
 import { useSpeech } from './lib/useSpeech.js';
 import { checkServer, askAI, summarizeAI } from './lib/ai.js';
-import { extractEvents, dueFollowUps, eventsForPrompt, followUpLine, idleLine } from './lib/events.js';
+import { dayKey } from './lib/events.js';
+import { extractEvents, dueFollowUps, eventsForPrompt, followUpLine, idleLine, parseReminder, dueReminders, reminderConfirm, reminderFire, greetingFor } from './lib/events.js';
 import * as account from './lib/account.js';
 import { I18nContext, makeT } from './lib/i18n.js';
 import glassCss from './glass.css?inline';
-import { ACHIEVEMENTS, EMPTY_STATS, tickStreak } from './lib/progress.js';
-import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './lib/modelStore.js';
+import { ROOMS, ACHIEVEMENTS, EMPTY_STATS, tickStreak } from './lib/progress.js';
+import { loadSavedModel, saveModel, clearSavedModel, filesToEntries, saveRoom, loadRoom, clearRoom } from './lib/modelStore.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
-const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05, emotionAware: false, premiumVoice: true, quality: 'high', theme: 'neon' };
+const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05, emotionAware: false, premiumVoice: true, quality: 'high', theme: 'neon', herName: '', herStyle: 'caring', herNote: '', room: 'violet' };
+const personaOf = (s) => ({ name: s.herName, style: s.herStyle, note: s.herNote });
 const WELCOME = [{ id: 'welcome', from: 'avatar', text: 'Hi my love! 💗 How are you today? 😊' }];
 const NOTIFS = [
   { id: 'n1', icon: '💜', title: 'Welcome back!', body: 'She missed you.', read: false },
   { id: 'n2', icon: '🔒', title: 'Camera stays private', body: 'It only starts when you press Camera, and never uploads.', read: false },
   { id: 'n3', icon: '💡', title: 'Try saying “my name is …”', body: 'She will remember it in Memory.', read: false },
 ];
-const SHEETS = ['Emotions', 'Settings', 'Customization', 'Memory', 'About', 'Account'];
-const SHEET_TITLES = { Emotions: 'Her Emotions', Settings: 'Settings', Customization: 'Customization', Memory: 'Memory', About: 'About', Account: 'Account & sync' };
+const SHEETS = ['Emotions', 'Settings', 'Customization', 'Memory', 'About', 'Account', 'Games'];
+const SHEET_TITLES = { Emotions: 'Her Emotions', Settings: 'Settings', Customization: 'Customization', Memory: 'Memory', About: 'About', Account: 'Account & sync', Games: 'Games' };
 
 export default function App() {
   const [stored, setSettings] = usePersisted('mba.settings', DEFAULTS);
@@ -39,6 +43,8 @@ export default function App() {
   const [memory, setMemory] = usePersisted('mba.memory', []);
   const [xp, setXp] = usePersisted('mba.xp', 0);
   const [events, setEvents] = usePersisted('mba.events', []);
+  const [moodstats, setMoodstats] = usePersisted('mba.moodstats', {});
+  const [reminders, setReminders] = usePersisted('mba.reminders', []);
   const [summary, setSummary] = usePersisted('mba.summary', { text: '', lastId: '' });
   const [storedStats, setStats] = usePersisted('mba.stats', EMPTY_STATS);
   const stats = useMemo(() => ({ ...EMPTY_STATS, ...storedStats }), [storedStats]);
@@ -149,6 +155,12 @@ export default function App() {
     }
     setStats((s) => ({ ...s, sent: s.sent + 1 }));
     lastActiveRef.current = Date.now();
+    const rem = parseReminder(text);
+    if (rem) {
+      setReminders((old) => [...old, rem].slice(-10));
+      respondLater({ text: reminderConfirm(rem, { lang: isArabic(text) ? 'ar' : 'en' }), mood: 'Happy', delta: 2 });
+      return;
+    }
     const found = extractEvents(text);
     if (found.length) setEvents((old) => [...old.filter((o) => o.id !== found[0].id), found[0]].slice(-12));
     const name = facts.find((f) => f.key === 'name')?.value || settings.name;
@@ -163,6 +175,7 @@ export default function App() {
       summary: summary.text,
       viewer: viewerRef.current || undefined,
       events: eventsForPrompt(events),
+      persona: personaOf(settings),
     })
       .then((r) => { setTyping(false); pushAvatar({ ...r, xp: 6 }); })
       .catch((e) => {
@@ -186,6 +199,7 @@ export default function App() {
       memory: memory.map((m) => m.text),
       summary: summary.text,
       event,
+      persona: personaOf(settings),
     })
       .then((r) => { setTyping(false); pushAvatar({ ...r, mood: r.mood || fallback.mood, action: r.action || fallback.action, xp: 6 }); })
       .catch(() => { setTyping(false); pushAvatar(fallback); });
@@ -207,6 +221,11 @@ export default function App() {
     }
   };
   const pickMood = (name) => react(`the user told her to feel ${name}`, reactionReply(name, { lang }));
+  const gameDone = (game, result) => {
+    setStats((s) => ({ ...s, games: s.games + 1, wins: s.wins + (result === 'win' ? 1 : 0) }));
+    const label = { rps: 'rock paper scissors', guess: 'guess the number', wyr: 'would you rather' }[game];
+    react(`the user just played ${label} with her (result for the user: ${result}). React playfully in one short line`, { text: gameLine(game, result, { name: settings.name, lang }), mood: result === 'win' ? 'Shy' : 'Excited', delta: 2, xp: 10 });
+  };
   const sendGift = () => {
     const gift = GIFTS[Math.floor(Math.random() * GIFTS.length)];
     toast(`You sent ${gift.en} ${gift.emoji}`, 'She loved it!');
@@ -215,6 +234,18 @@ export default function App() {
   };
 
   // ---- Voice ----
+  // ---- Live conversation: keep listening, and listen again after she finishes speaking ----
+  const [live, setLive] = useState(false);
+  useEffect(() => {
+    if (!live || !speech.supported || speech.listening || speech.speaking || typing) return undefined;
+    const h = setTimeout(() => speech.start(), 900); // short gap so she never hears her own voice
+    return () => clearTimeout(h);
+  }, [live, speech.supported, speech.listening, speech.speaking, typing]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toggleLive = () => {
+    if (!speech.supported) { toast('Voice input unavailable', 'This browser has no speech recognition. Try Chrome or Edge.', 'warn'); return; }
+    if (live) { setLive(false); speech.stop(); toast('Live conversation off', ''); }
+    else { setLive(true); if (!settings.voiceReplies) setSettings((s) => ({ ...s, voiceReplies: true })); toast('Live conversation on', 'Just talk — she answers and listens again.'); }
+  };
   const onMic = () => {
     if (!speech.supported) {
       toast('Voice input unavailable', 'This browser has no speech recognition. Try Chrome or Edge.', 'warn');
@@ -241,7 +272,7 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (speech.error) toast('Voice problem', speech.error, 'warn');
+    if (speech.error) { toast('Voice problem', speech.error, 'warn'); setLive(false); }
   }, [speech.error, toast]);
   const toggleVoice = () => {
     if (settings.voiceReplies) speech.cancelSpeak();
@@ -272,6 +303,22 @@ export default function App() {
 
   const level = 1 + Math.floor(xp / 100);
 
+  // Custom room image from this device
+  const [roomUrl, setRoomUrl] = useState('');
+  useEffect(() => {
+    let url = '';
+    loadRoom().then((f) => { if (f) { url = URL.createObjectURL(f); setRoomUrl(url); } });
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, []);
+  const pickRoom = async (fileList) => {
+    const f = fileList?.[0];
+    if (!f || !f.type.startsWith('image/')) { toast('Room image', 'Please choose an image file.', 'warn'); return; }
+    if (f.size > 12_000_000) { toast('Room image', 'That image is too large (max 12 MB).', 'warn'); return; }
+    await saveRoom(f);
+    setRoomUrl((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(f); });
+  };
+  const removeRoom = async () => { await clearRoom(); setRoomUrl((old) => { if (old) URL.revokeObjectURL(old); return ''; }); };
+
   // ---- Daily streak ----
   useEffect(() => { setStats((s) => tickStreak({ ...EMPTY_STATS, ...s })); }, [setStats]);
 
@@ -298,6 +345,9 @@ export default function App() {
       .finally(() => { summarizing.current = false; });
   }, [messages, aiOn, typing, setSummary]);
 
+  const latest = useRef({});
+  latest.current = { settings, lang, typing, react };
+
   // ---- Proactive: follow up on plans (once on load) and a gentle nudge when you go quiet ----
   const followed = useRef(false);
   const pushAvatarRef = useRef(pushAvatar);
@@ -319,19 +369,21 @@ export default function App() {
   useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now();
-      if (document.hidden || typing) return;
+      const L = latest.current;
+      if (document.hidden || L.typing) return;
       if (now - lastActiveRef.current < 5 * 60_000 || now - lastNudgeRef.current < 20 * 60_000) return;
       lastNudgeRef.current = now;
       lastActiveRef.current = now;
-      react('the user has been quiet for a while. Send one short, warm, non-pushy message', { text: idleLine({ name: settings.name, lang }), mood: 'Happy' });
+      L.react('the user has been quiet for a while. Send one short, warm, non-pushy message', { text: idleLine({ name: L.settings.name, lang: L.lang }), mood: 'Happy' });
     }, 30_000);
     return () => clearInterval(t);
-  });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // ---- Account + cloud sync (optional) ----
   const [auth, setAuthState] = useState(() => account.getAuth());
   const [syncMsg, setSyncMsg] = useState('');
-  const snapshot = useMemo(() => ({ settings, messages, memory, xp, summary, stats, events }), [settings, messages, memory, xp, summary, stats, events]);
+  const snapshot = useMemo(() => ({ settings, messages, memory, xp, summary, stats, events, reminders, moodstats }), [settings, messages, memory, xp, summary, stats, events, reminders, moodstats]);
   const snapRef = useRef(snapshot);
   useEffect(() => { snapRef.current = snapshot; }, [snapshot]);
   const pulled = useRef(false);
@@ -374,9 +426,56 @@ export default function App() {
   const syncNow = () => account.push(auth.token, snapRef.current).then(() => setSyncMsg('Synced just now.')).catch(onAuthError);
   const loadCloud = () => account.pull(auth.token).then((r) => { if (r.state) applyRemote(r.state); else setSyncMsg('Nothing in the cloud yet.'); }).catch(onAuthError);
 
+  // ---- Mood log: one small record per day (average score + how often each mood) ----
+  const moodLogged = useRef(false);
+  useEffect(() => {
+    if (!moodLogged.current) { moodLogged.current = true; return; } // skip the initial default
+    const d = dayKey(new Date());
+    setMoodstats((old) => {
+      const cur = old[d] || { sum: 0, n: 0, moods: {} };
+      const next = { ...old, [d]: { sum: cur.sum + score, n: cur.n + 1, moods: { ...cur.moods, [mood]: (cur.moods[mood] || 0) + 1 } } };
+      const keys = Object.keys(next).sort();
+      return keys.length > 30 ? Object.fromEntries(keys.slice(-30).map((k) => [k, next[k]])) : next;
+    });
+  }, [score, mood, setMoodstats]);
+
+  // ---- Reminders fire while the tab is open ----
+  useEffect(() => {
+    const t = setInterval(() => {
+      const due = dueReminders(remindersRef.current);
+      if (!due.length) return;
+      setReminders((old) => old.filter((r) => !due.some((d) => d.id === r.id)));
+      due.forEach((r) => {
+        toast('⏰ Reminder', r.text, '', 12000);
+        pushAvatarRef.current({ text: reminderFire(r, { name: latest.current.settings.name, lang: latest.current.lang }), mood: 'Excited', action: 'greet', delta: 1 });
+      });
+    }, 15_000);
+    return () => clearInterval(t);
+  // Stable timer on purpose: a timer without deps would restart on every render and never fire.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const remindersRef = useRef(reminders);
+  useEffect(() => { remindersRef.current = reminders; }, [reminders]);
+
+  // ---- Good-morning style greeting, once per day ----
+  useEffect(() => {
+    const today = new Date().toDateString();
+    let seen = '';
+    try { seen = localStorage.getItem('mba.greeted') || ''; } catch { /* ignore */ }
+    if (seen === today) return undefined;
+    const h = setTimeout(() => {
+      try { localStorage.setItem('mba.greeted', today); } catch { /* ignore */ }
+      pushAvatarRef.current({ text: greetingFor(new Date().getHours(), { name: settings.name, lang, streak: statsRef.current.streak }), mood: 'Happy', action: 'greet', delta: 2 });
+    }, 2500);
+    return () => clearTimeout(h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const statsRef = useRef(stats);
+  useEffect(() => { statsRef.current = stats; }, [stats]);
+
   const resetAll = () => {
     if (!window.confirm('Reset chat, memory and settings on this device?')) return;
-    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setEvents([]); setSummary({ text: '', lastId: '' }); setStats(EMPTY_STATS); setXp(0); setMood('Happy'); setScore(98);
+    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setEvents([]); setReminders([]); setMoodstats({}); setSummary({ text: '', lastId: '' }); setStats(EMPTY_STATS); setXp(0); setMood('Happy'); setScore(98);
     setSheet(null);
   };
 
@@ -388,7 +487,7 @@ export default function App() {
   return (
     <I18nContext.Provider value={i18n}>
     <div className="app">
-      <Room />
+      <Room filter={ROOMS.find((r) => r.id === settings.room)?.filter || ''} src={roomUrl} />
       <Sidebar
         active={sheet || view}
         onNavigate={navigate}
@@ -420,6 +519,7 @@ export default function App() {
               mood={mood}
               facePose={facePose}
               speaking={speech.speaking}
+              mouthRef={speech.mouthRef}
               action={action}
               quality={settings.quality}
               hairColor={settings.hair}
@@ -446,6 +546,8 @@ export default function App() {
               onCamera={() => setCameraOpen((v) => !v)}
               listening={speech.listening}
               onMic={onMic}
+              live={live}
+              onLive={toggleLive}
               voiceOn={settings.voiceReplies}
               onVoice={toggleVoice}
               onGift={sendGift}
@@ -472,6 +574,9 @@ export default function App() {
               setSettings={setSettings}
               modelInfo={modelInfo}
               level={level}
+              hasRoom={Boolean(roomUrl)}
+              onPickRoom={pickRoom}
+              onRemoveRoom={removeRoom}
               hasSaved={Boolean(modelEntries)}
               onPickModel={pickModel}
               onRemoveModel={removeModel}
@@ -483,6 +588,8 @@ export default function App() {
               memory={memory}
               summary={summary.text}
               events={events}
+              reminders={reminders}
+              onDropReminder={(id) => setReminders((o) => o.filter((x) => x.id !== id))}
               onDropEvent={(id) => setEvents((o) => o.filter((x) => x.id !== id))}
               stats={stats}
               level={level}
@@ -491,8 +598,9 @@ export default function App() {
               onClear={() => setMemory([])}
             />
           )}
-          {sheet === 'Emotions' && <EmotionsSheet mood={mood} onPick={(n) => { pickMood(n); setSheet(null); }} />}
+          {sheet === 'Emotions' && <EmotionsSheet moodstats={moodstats} mood={mood} onPick={(n) => { pickMood(n); setSheet(null); }} />}
           {sheet === 'Account' && <AccountSheet accountsOn={accountsOn} auth={auth} message={syncMsg} onAuth={doAuth} onSignOut={signOut} onSyncNow={syncNow} onLoadCloud={loadCloud} />}
+          {sheet === 'Games' && <GamesSheet lang={lang} onFinish={gameDone} />}
           {sheet === 'About' && <AboutSheet aiOn={aiOn} />}
         </Sheet>
       )}

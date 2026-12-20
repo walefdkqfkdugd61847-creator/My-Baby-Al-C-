@@ -390,3 +390,26 @@ h2, h3, h4, p { margin: 0; }
 .room.has-photo svg { display: none; }
 .room.has-photo { background: #12062a; }
 .room.has-photo .room-vignette { background: radial-gradient(ellipse at 50% 55%, rgba(8, 3, 20, .15) 25%, rgba(8, 3, 20, .72) 100%); }
+.live-chip { margin-top: 2px; padding: 2px 12px; border-radius: 12px; border: 1px solid rgba(160, 70, 255, .7); background: rgba(14, 7, 34, .8); color: #d9bff5; font-size: 12px; }
+.live-chip.on { background: #d6247a; border-color: #ff6bb0; color: #fff; box-shadow: 0 0 12px rgba(255, 60, 140, .7); }
+@media (max-width: 640px) { .live-chip { font-size: 10.5px; padding: 1px 8px; } }
+.moodchart { margin-bottom: 14px; }
+.moodchart .bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 8px; align-items: end; height: 130px; padding: 8px 4px 0; }
+.moodchart .bar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; gap: 4px; }
+.moodchart .bar i { display: block; width: 100%; max-width: 34px; border-radius: 8px 8px 3px 3px; background: linear-gradient(180deg, #ff6be0, #8a2bd6); min-height: 3px; transition: height .4s; }
+.moodchart .bar i.empty { background: rgba(255, 255, 255, .1); height: 3px !important; }
+.moodchart .val { font-size: 11px; color: #e5d1f7; min-height: 14px; }
+.moodchart small { font-size: 11px; color: var(--muted); }
+.moodchart h4 { margin: 0 0 4px; }
+.game-menu { display: grid; gap: 10px; }
+.game-menu button, .wyr button, .num-grid button, .rps-row button { border: 1.5px solid rgba(160, 70, 255, .6); border-radius: 16px; background: rgba(36, 16, 60, .75); color: inherit; padding: 14px; }
+.game-menu button { display: flex; align-items: center; gap: 14px; font-size: 17px; }
+.game-menu span { font-size: 26px; }
+.game-menu button:hover, .wyr button:hover:not(:disabled), .num-grid button:hover:not(:disabled), .rps-row button:hover { background: rgba(100, 30, 170, .55); box-shadow: 0 0 14px rgba(190, 70, 255, .5); }
+.rps-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+.rps-row button { font-size: 40px; padding: 16px 0; }
+.num-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 12px 0; }
+.num-grid button { font-size: 18px; padding: 12px 0; } .num-grid button:disabled { opacity: .45; }
+.wyr { display: grid; gap: 10px; margin: 12px 0; } .wyr button { text-align: start; font-size: 16px; } .wyr button.on { border-color: #ff6be0; background: rgba(255, 90, 230, .2); }
+.game-result { margin: 12px 0; font-size: 17px; line-height: 1.5; }
+.back { margin: 0 0 8px; }

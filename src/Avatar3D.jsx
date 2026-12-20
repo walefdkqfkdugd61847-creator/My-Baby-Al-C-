@@ -23,6 +23,7 @@ export default function Avatar3D({
   mood = 'Happy',
   facePose = null,
   speaking = false,
+  mouthRef = null, // { current: 0..1 } live loudness for lip-sync (optional)
   action = null, // { type, id } — a new object retriggers the gesture
   hairColor = '#17101f',
   outfitColor = '#1c1426',
@@ -35,6 +36,8 @@ export default function Avatar3D({
   const moodRef = useRef(mood);
   const facePoseRef = useRef(facePose);
   const speakingRef = useRef(speaking);
+  const mouthLevelRef = useRef(mouthRef);
+  useEffect(() => { mouthLevelRef.current = mouthRef; }, [mouthRef]);
   const actionRef = useRef(null);
   const matsRef = useRef({});
   const onModelLoadRef = useRef(onModelLoad);
@@ -622,6 +625,7 @@ export default function Avatar3D({
       const act = ACT_ALIAS[rawAct] || rawAct;
       const m = moodRef.current;
       const sp = speakingRef.current;
+      const mouthOpen = sp ? (mouthLevelRef.current ? mouthLevelRef.current.current : Math.abs(Math.sin(t * 14)) * 0.7) : 0;
 
       // Body motion
       let bounce = Math.sin(t * 1.5) * 0.045;
@@ -693,7 +697,7 @@ export default function Avatar3D({
       else if (shy) { my = 0.012; }
       else if (m === 'Happy') { mx = 0.08; my = 0.035; }
       if (act === 'kiss') { mx = 0.035; my = 0.035; }
-      if (sp) my = 0.02 + Math.abs(Math.sin(t * 14)) * 0.05;
+      if (sp) my = 0.02 + mouthOpen * 0.06;
       mouth.scale.set(mx, my, 0.025);
       mouth.position.y = mxy;
 
@@ -717,7 +721,7 @@ export default function Avatar3D({
           ease('angry', m === 'Angry' ? 0.9 : 0);
           ease('sad', m === 'Sad' ? 0.9 : 0);
           ease('blink', !joy && blink < 1 ? 1 : 0);
-          ease('aa', sp ? Math.abs(Math.sin(t * 14)) * 0.7 : 0);
+          ease('aa', mouthOpen * 0.85);
           if (vb.head) vb.head.rotation.set(head.rotation.x * 0.6, head.rotation.y * 0.6, head.rotation.z * 0.6);
           if (vb.neck) vb.neck.rotation.set(head.rotation.x * 0.3, head.rotation.y * 0.3, head.rotation.z * 0.3);
 
@@ -747,7 +751,7 @@ export default function Avatar3D({
           setMorph(MORPH.angry, m === 'Angry' ? 0.8 : 0);
           setMorph(MORPH.sad, m === 'Sad' ? 0.8 : 0);
           setMorph(MORPH.blink, blink < 1 ? 1 : 0);
-          setMorph(MORPH.jaw, sp ? Math.abs(Math.sin(t * 14)) * 0.6 : (m === 'Excited' ? 0.25 : 0));
+          setMorph(MORPH.jaw, sp ? mouthOpen * 0.75 : (m === 'Excited' ? 0.25 : 0));
         }
       }
 
