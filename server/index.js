@@ -46,13 +46,17 @@ Rules:
 // ---- Accounts + sync: scrypt-hashed passwords, signed tokens, one JSON file per server ----
 const DATA_DIR = process.env.DATA_DIR || 'data';
 const USERS_FILE = join(DATA_DIR, 'users.json');
-mkdirSync(DATA_DIR, { recursive: true });
+let ACCOUNTS = true;
+try { mkdirSync(DATA_DIR, { recursive: true }); } catch { ACCOUNTS = false; } // read-only disk (serverless) = no accounts
 let users = {};
 try { users = JSON.parse(readFileSync(USERS_FILE, 'utf8')); } catch { /* first run */ }
 const SECRET_FILE = join(DATA_DIR, 'secret');
 let SECRET = process.env.AUTH_SECRET;
 if (!SECRET) {
-  try { SECRET = readFileSync(SECRET_FILE, 'utf8'); } catch { SECRET = randomBytes(32).toString('hex'); writeFileSync(SECRET_FILE, SECRET, { mode: 0o600 }); }
+  try { SECRET = readFileSync(SECRET_FILE, 'utf8'); } catch {
+    SECRET = randomBytes(32).toString('hex');
+    try { writeFileSync(SECRET_FILE, SECRET, { mode: 0o600 }); } catch { ACCOUNTS = false; }
+  }
 }
 function saveUsers() {
   const tmp = USERS_FILE + '.tmp';
@@ -119,6 +123,10 @@ function limited(ip) {
 }
 
 function readBody(req, max = 20_000) {
+  if (req.body !== undefined && req.body !== null) { // Vercel & co. already consumed the stream
+    const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    return raw.length > max ? Promise.reject(Object.assign(new Error('Body too large'), { status: 413 })) : Promise.resolve(raw);
+  }
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -169,9 +177,11 @@ function send(res, status, body) {
   res.end(JSON.stringify(body));
 }
 
-export const server = http.createServer(async (req, res) => {
+export async function handle(req, res) {
+  req.url = (req.url || '/').split('?')[0];
   try {
-    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY), accounts: true });
+    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY), accounts: ACCOUNTS });
+    if (!ACCOUNTS && req.url.startsWith('/api/auth') || !ACCOUNTS && req.url === '/api/sync') return send(res, 503, { error: 'Accounts are not available on this deployment.' });
     if (req.method === 'POST' && (req.url === '/api/auth/register' || req.url === '/api/auth/login')) {
       if (authLimited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
       const { email: rawEmail, password } = JSON.parse(await readBody(req, 2_000) || '{}');
@@ -276,7 +286,9 @@ export const server = http.createServer(async (req, res) => {
     // Don't leak upstream details to the browser.
     return send(res, status === 413 ? 413 : 502, { error: status === 413 ? 'Message too large.' : 'The AI service is unavailable right now.' });
   }
-});
+}
+
+export const server = http.createServer(handle);
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   server.listen(PORT, HOST, () => {
