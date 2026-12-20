@@ -85,3 +85,13 @@ Real Anthropic and ElevenLabs keys, a real 67 MB model on a phone, real webcam e
 
 ## OpenRouter (v2.0.3)
 Put an `sk-or-…` key in `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) and optionally `MBA_MODEL` with an id from openrouter.ai/models. Default model: `anthropic/claude-sonnet-4.5`.
+
+## v3.0.0
+- **Personality:** Settings → Her personality (name, style, free-text preference) is sent to the AI.
+- **Lip-sync:** mouth follows real loudness for the studio voice and word timing for browser voices.
+- **Live conversation:** the "Live" chip under the mic keeps listening, answers, and listens again.
+- **Reminders:** "remind me to … in 10 minutes / at 5pm" and "ذكرني … بعد ساعة" fire in the app while the tab is open (no push notifications). Good-morning greeting once a day.
+- **Games:** rock-paper-scissors, guess the number, would-you-rather (XP + achievements).
+- **Rooms:** colour-graded variants of the room photo unlocked by level, or upload your own room image (Customization).
+- **Mood chart:** Emotions sheet shows her average mood for the last 7 days.
+- `npm test`: 22 tests.
