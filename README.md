@@ -98,3 +98,6 @@ Put an `sk-or-…` key in `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) and opti
 
 ## v3.1.0
 Azure Speech voice support (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`); used before ElevenLabs when set. Arabic text uses ar-EG-SalmaNeural, English uses en-US-AvaNeural.
+
+## v3.2.0
+Free neural voice via `node-edge-tts` (MIT; unofficial Microsoft Edge endpoint, no key). Used when no ElevenLabs key is set; Azure takes priority if configured. Pauses itself for 10 min after 3 failures. `FREE_VOICE=off` disables it.
