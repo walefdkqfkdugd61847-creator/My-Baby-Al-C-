@@ -4,7 +4,7 @@ import { pickVoice, cleanForSpeech, chunkSentences, langOf } from './voice.js';
 // Browser voice: SpeechRecognition (mic -> text) and speechSynthesis (text -> voice).
 // Both are optional browser features; `supported` tells the UI whether the mic works.
 // Audio is handled by the browser's own speech services — this app stores nothing.
-export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, pitch = 1.05, premium = false }) {
+export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, pitch = 1.05, premium = false, onVoiceError }) {
   const recRef = useRef(null);
   const onResultRef = useRef(onResult);
   const [listening, setListening] = useState(false);
@@ -61,6 +61,8 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
 
   const audioRef = useRef(null);
   const premiumRef = useRef(premium);
+  const onVoiceErrorRef = useRef(onVoiceError);
+  useEffect(() => { onVoiceErrorRef.current = onVoiceError; }, [onVoiceError]);
   useEffect(() => { premiumRef.current = premium; }, [premium]);
 
   // Optional studio-quality voice from the server (ElevenLabs). Falls back to the browser voice on any error.
@@ -72,7 +74,10 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
         body: JSON.stringify({ text: clean }),
         signal: AbortSignal.timeout(22000),
       });
-      if (!r.ok) throw new Error('tts ' + r.status);
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || 'Voice service error ' + r.status);
+      }
       const url = URL.createObjectURL(await r.blob());
       if (queueId.current !== id) { URL.revokeObjectURL(url); return; }
       const a = new Audio(url);
@@ -81,7 +86,9 @@ export function useSpeech({ lang = 'en-US', onResult, voiceName = '', rate = 1, 
       const done = () => { URL.revokeObjectURL(url); if (queueId.current === id) setSpeaking(false); };
       a.onended = done; a.onerror = done;
       await a.play();
-    } catch {
+    } catch (e) {
+      // Tell the user why (once), then speak with the browser voice so she is never silent.
+      onVoiceErrorRef.current?.(e?.name === 'NotAllowedError' ? 'The browser blocked audio playback. Tap anywhere on the page and try again.' : e?.message || 'Studio voice failed.');
       if (queueId.current === id) fallback();
     }
   }, []);
