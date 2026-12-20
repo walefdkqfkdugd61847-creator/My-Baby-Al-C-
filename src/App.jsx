@@ -16,12 +16,13 @@ import { checkServer, askAI, summarizeAI } from './lib/ai.js';
 import { extractEvents, dueFollowUps, eventsForPrompt, followUpLine, idleLine } from './lib/events.js';
 import * as account from './lib/account.js';
 import { I18nContext, makeT } from './lib/i18n.js';
+import glassCss from './glass.css?inline';
 import { ACHIEVEMENTS, EMPTY_STATS, tickStreak } from './lib/progress.js';
 import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './lib/modelStore.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
-const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05, emotionAware: false, premiumVoice: true, quality: 'high' };
+const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05, emotionAware: false, premiumVoice: true, quality: 'high', theme: 'neon' };
 const WELCOME = [{ id: 'welcome', from: 'avatar', text: 'Hi my love! 💗 How are you today? 😊' }];
 const NOTIFS = [
   { id: 'n1', icon: '💜', title: 'Welcome back!', body: 'She missed you.', read: false },
@@ -63,6 +64,7 @@ export default function App() {
   const timers = useRef([]);
   const messagesRef = useRef(messages);
   const aiWarned = useRef(false);
+  const voiceWarned = useRef(false);
   const summarizing = useRef(false);
   const viewerRef = useRef('');
   const lastActiveRef = useRef(Date.now());
@@ -73,6 +75,14 @@ export default function App() {
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   const lang = settings.lang.startsWith('ar') ? 'ar' : 'en';
+  // Two looks: 'neon' (the original reference design) and 'glass' (frosted overlay on top of it).
+  useEffect(() => {
+    let el = document.getElementById('theme-glass');
+    if (settings.theme === 'glass') {
+      if (!el) { el = document.createElement('style'); el.id = 'theme-glass'; document.head.appendChild(el); }
+      el.textContent = glassCss;
+    } else el?.remove();
+  }, [settings.theme]);
   const i18n = useMemo(() => ({ lang, t: makeT(lang) }), [lang]);
   useEffect(() => { document.documentElement.lang = lang; document.documentElement.classList.toggle('lang-ar', lang === 'ar'); }, [lang]);
 
@@ -108,6 +118,7 @@ export default function App() {
     rate: settings.voiceRate,
     pitch: settings.voicePitch,
     premium: ttsOn && settings.premiumVoice,
+    onVoiceError: (msg) => { if (!voiceWarned.current) { voiceWarned.current = true; toast('Studio voice problem', msg, 'warn', 14000); } },
     onResult: (t) => send(t),
   });
 
@@ -450,6 +461,7 @@ export default function App() {
         </div>
       </main>
 
+      <div className="signature" aria-hidden="true"><i /> <b>My Baby AI</b> ♡ <i /> <em>Always with you… ♡</em></div>
       <Toasts toasts={toasts} onClose={closeToast} />
 
       {sheet && (

@@ -361,3 +361,32 @@ h2, h3, h4, p { margin: 0; }
 .ach li.on{opacity:1;background:rgba(150,80,230,.35)}
 .ach li span{font-size:1.4rem}.ach b{display:block}.ach small{opacity:.75}
 .summary{padding:10px 12px;border-radius:12px;background:rgba(40,20,70,.5);line-height:1.5;white-space:pre-wrap}
+
+/* ---- v2.2 neon refinements toward the reference render ---- */
+:root { --line: rgba(160, 70, 255, .85); --panel: rgba(14, 7, 34, .9); }
+.top-pill span { font-family: Inter, system-ui, sans-serif; font-style: italic; font-weight: 500; font-size: 27px; letter-spacing: .3px; color: #f4e2ff; text-shadow: 0 0 14px rgba(255, 90, 230, .6); }
+.brand-name { font-style: italic; letter-spacing: .5px; }
+.brand small { font-size: 13px; letter-spacing: 0; text-transform: none; color: #fff; }
+.nav-item { font-size: 17.5px; }
+.nav-item svg { fill: rgba(194, 123, 255, .25); }
+.nav-item.selected { background: linear-gradient(100deg, #7b2cf0, #5a1fc9); border: 1.5px solid #b45cff; box-shadow: 0 0 18px rgba(150, 70, 255, .7); }
+.panel { background: var(--panel); }
+.mood-inner { background: rgba(8, 3, 22, .75); border-color: rgba(160, 70, 255, .6); }
+.segbar span { background: #3b1a6e; }
+.segbar span.on { background: linear-gradient(180deg, #ff3fd0, #e01fb8); }
+.msg.avatar .bubble { background: rgba(24, 12, 52, .95); border: 1px solid rgba(160, 70, 255, .5); }
+.msg.user .bubble { background: linear-gradient(100deg, #7b2cf0, #9a3cf0); border-radius: 22px; border-bottom-right-radius: 22px; }
+.reaction-row button.active { box-shadow: 0 0 16px rgba(255, 90, 230, .7); border-color: #ff6be0; }
+.signature { position: fixed; z-index: 4; right: 26px; bottom: 14px; display: flex; align-items: center; gap: 10px; color: #e9c9ff; font-size: 17px; pointer-events: none; text-shadow: 0 0 10px rgba(255, 90, 230, .6); }
+.signature b { font-family: Pacifico, cursive; font-weight: 400; font-style: italic; font-size: 20px; }
+.signature em { font-size: 14px; }
+.signature i { width: 46px; height: 1.5px; background: linear-gradient(90deg, transparent, #c13cff); }
+.signature i:last-of-type { background: linear-gradient(90deg, #c13cff, transparent); }
+@media (max-width: 1500px) { .signature { display: none; } }
+@media (max-height: 999px) { .signature { display: none; } }
+
+/* Photo room (public/room.jpg). The drawn SVG room stays as the fallback if the photo is missing. */
+.room-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; z-index: 0; filter: brightness(.72) saturate(1.1); }
+.room.has-photo svg { display: none; }
+.room.has-photo { background: #12062a; }
+.room.has-photo .room-vignette { background: radial-gradient(ellipse at 50% 55%, rgba(8, 3, 20, .15) 25%, rgba(8, 3, 20, .72) 100%); }
