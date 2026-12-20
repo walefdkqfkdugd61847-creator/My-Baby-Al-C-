@@ -95,3 +95,6 @@ Put an `sk-or-…` key in `OPENROUTER_API_KEY` (or `ANTHROPIC_API_KEY`) and opti
 - **Rooms:** colour-graded variants of the room photo unlocked by level, or upload your own room image (Customization).
 - **Mood chart:** Emotions sheet shows her average mood for the last 7 days.
 - `npm test`: 22 tests.
+
+## v3.1.0
+Azure Speech voice support (`AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION`); used before ElevenLabs when set. Arabic text uses ar-EG-SalmaNeural, English uses en-US-AvaNeural.
