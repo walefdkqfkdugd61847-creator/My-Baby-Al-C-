@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Camera, CameraOff, ScanFace, ShieldCheck, Sparkles } from 'lucide-react';
+import { useT } from './lib/i18n.js';
+import { classifyEmotion, makeSmoother, EMOTION_EMOJI } from './lib/emotion.js';
 
-export default function CameraPanel({ onFacePose, onCameraChange }) {
+export default function CameraPanel({ onFacePose, onCameraChange, onEmotion, emotionAware = false, onToggleEmotion }) {
+  const t = useT();
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
   const streamRef = useRef(null);
@@ -9,6 +12,12 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
   const rafRef = useRef(0);
   const sessionRef = useRef(0);
   const lastDetectRef = useRef(0);
+  const awareRef = useRef(emotionAware);
+  const onEmotionRef = useRef(onEmotion);
+  const smoothRef = useRef(makeSmoother());
+  const [seen, setSeen] = useState('');
+  useEffect(() => { awareRef.current = emotionAware; if (!emotionAware) setSeen(''); }, [emotionAware]);
+  useEffect(() => { onEmotionRef.current = onEmotion; }, [onEmotion]);
 
   const [cameraOn, setCameraOn] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -136,7 +145,8 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
           delegate: 'CPU'
         },
         runningMode: 'VIDEO',
-        numFaces: 1
+        numFaces: 1,
+        outputFaceBlendshapes: true
       });
 
       if (sessionRef.current !== session || !streamRef.current) {
@@ -208,6 +218,12 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
               y: (0.5 - nose.y) * 2
             });
 
+            if (awareRef.current) {
+              const { emotion } = classifyEmotion(result.faceBlendshapes?.[0]?.categories);
+              const stable = smoothRef.current(emotion);
+              if (stable) { setSeen(stable); onEmotionRef.current?.(stable); }
+            }
+
             ctx.fillStyle = '#ff8af2';
             for (let i = 0; i < points.length; i += 6) {
               ctx.beginPath();
@@ -232,7 +248,7 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
 
   return (
     <section className="panel camera-panel">
-      <h3><Camera size={17} /> Camera & face tracking</h3>
+      <h3><Camera size={17} /> {t('Camera & face tracking')}</h3>
 
       <div className="camera-preview">
         <video
@@ -265,12 +281,12 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
 
       {!cameraOn ? (
         <button className="camera-toggle" onClick={startCamera} disabled={starting}>
-          <Camera size={16} /> {starting ? 'Starting…' : 'Open camera'}
+          <Camera size={16} /> {starting ? 'Starting…' : t('Open camera')}
         </button>
       ) : (
         <div className="camera-controls">
           <button className="camera-toggle" onClick={stopCamera}>
-            <CameraOff size={16} /> Turn camera off
+            <CameraOff size={16} /> {t('Turn camera off')}
           </button>
           <button
             className="camera-toggle tracking-toggle"
@@ -278,9 +294,17 @@ export default function CameraPanel({ onFacePose, onCameraChange }) {
             disabled={trackingBusy}
           >
             <Sparkles size={16} />
-            {trackingBusy ? 'Loading tracker…' : tracking ? 'Stop face tracking' : 'Enable face tracking'}
+            {trackingBusy ? 'Loading tracker…' : tracking ? t('Stop face tracking') : t('Enable face tracking')}
           </button>
         </div>
+      )}
+
+      <label className="check emo-toggle">
+        <input type="checkbox" checked={emotionAware} onChange={(e) => onToggleEmotion?.(e.target.checked)} />
+        <span>{t('Let her notice my mood (needs face tracking)')}</span>
+      </label>
+      {emotionAware && tracking && (
+        <p className="muted emo-seen">She sees: {seen ? `${EMOTION_EMOJI[seen]} ${seen}` : '…'}</p>
       )}
 
       {error && <p className="camera-error" role="status">{error}</p>}

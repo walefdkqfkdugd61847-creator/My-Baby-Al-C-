@@ -9,24 +9,27 @@ import Dock from './components/Dock.jsx';
 import { Hearts, Burst } from './components/Hearts.jsx';
 import { MoodCard, QuickActions, Reactions } from './components/Panels.jsx';
 import { Toasts, Sheet } from './components/Overlays.jsx';
-import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet } from './components/Sheets.jsx';
+import { CustomizeSheet, SettingsSheet, MemorySheet, EmotionsSheet, AboutSheet, AccountSheet } from './components/Sheets.jsx';
 import { usePersisted, uid, clamp } from './lib/store.js';
 import { useSpeech } from './lib/useSpeech.js';
-import { checkAI, askAI, summarizeAI } from './lib/ai.js';
+import { checkServer, askAI, summarizeAI } from './lib/ai.js';
+import { extractEvents, dueFollowUps, eventsForPrompt, followUpLine, idleLine } from './lib/events.js';
+import * as account from './lib/account.js';
+import { I18nContext, makeT } from './lib/i18n.js';
 import { ACHIEVEMENTS, EMPTY_STATS, tickStreak } from './lib/progress.js';
 import { loadSavedModel, saveModel, clearSavedModel, filesToEntries } from './lib/modelStore.js';
 import { MOOD_SCORE, GIFTS, reply, actionReply, reactionReply, giftReply, extractFacts, isArabic } from './lib/brain.js';
 import { X } from 'lucide-react';
 
-const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05 };
+const DEFAULTS = { name: 'Mohamed', lang: 'en-US', voiceReplies: true, hair: '#17101f', outfit: '#1c1426', voiceName: '', voiceRate: 1, voicePitch: 1.05, emotionAware: false, premiumVoice: true, quality: 'high' };
 const WELCOME = [{ id: 'welcome', from: 'avatar', text: 'Hi my love! 💗 How are you today? 😊' }];
 const NOTIFS = [
   { id: 'n1', icon: '💜', title: 'Welcome back!', body: 'She missed you.', read: false },
   { id: 'n2', icon: '🔒', title: 'Camera stays private', body: 'It only starts when you press Camera, and never uploads.', read: false },
   { id: 'n3', icon: '💡', title: 'Try saying “my name is …”', body: 'She will remember it in Memory.', read: false },
 ];
-const SHEETS = ['Emotions', 'Settings', 'Customization', 'Memory', 'About'];
-const SHEET_TITLES = { Emotions: 'Her Emotions', Settings: 'Settings', Customization: 'Customization', Memory: 'Memory', About: 'About' };
+const SHEETS = ['Emotions', 'Settings', 'Customization', 'Memory', 'About', 'Account'];
+const SHEET_TITLES = { Emotions: 'Her Emotions', Settings: 'Settings', Customization: 'Customization', Memory: 'Memory', About: 'About', Account: 'Account & sync' };
 
 export default function App() {
   const [stored, setSettings] = usePersisted('mba.settings', DEFAULTS);
@@ -34,6 +37,7 @@ export default function App() {
   const [messages, setMessages] = usePersisted('mba.messages', WELCOME);
   const [memory, setMemory] = usePersisted('mba.memory', []);
   const [xp, setXp] = usePersisted('mba.xp', 0);
+  const [events, setEvents] = usePersisted('mba.events', []);
   const [summary, setSummary] = usePersisted('mba.summary', { text: '', lastId: '' });
   const [storedStats, setStats] = usePersisted('mba.stats', EMPTY_STATS);
   const stats = useMemo(() => ({ ...EMPTY_STATS, ...storedStats }), [storedStats]);
@@ -52,17 +56,24 @@ export default function App() {
   const [notifs, setNotifs] = useState(NOTIFS);
   const [toasts, setToasts] = useState([]);
   const [aiOn, setAiOn] = useState(false);
+  const [ttsOn, setTtsOn] = useState(false);
   const [modelEntries, setModelEntries] = useState(null);
   const [modelInfo, setModelInfo] = useState({ kind: null, error: '' });
   const timers = useRef([]);
   const messagesRef = useRef(messages);
   const aiWarned = useRef(false);
   const summarizing = useRef(false);
+  const viewerRef = useRef('');
+  const lastActiveRef = useRef(Date.now());
+  const lastNudgeRef = useRef(0);
+  const lastCareRef = useRef(0);
   const summaryRef = useRef(summary);
   useEffect(() => { summaryRef.current = summary; }, [summary]);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
 
   const lang = settings.lang.startsWith('ar') ? 'ar' : 'en';
+  const i18n = useMemo(() => ({ lang, t: makeT(lang) }), [lang]);
+  useEffect(() => { document.documentElement.lang = lang; document.documentElement.classList.toggle('lang-ar', lang === 'ar'); }, [lang]);
 
   const toast = useCallback((title, body, kind, ms = 4500) => {
     const id = uid();
@@ -95,6 +106,7 @@ export default function App() {
     voiceName: settings.voiceName,
     rate: settings.voiceRate,
     pitch: settings.voicePitch,
+    premium: ttsOn && settings.premiumVoice,
     onResult: (t) => send(t),
   });
 
@@ -124,6 +136,9 @@ export default function App() {
       if (nm) setSettings((s) => ({ ...s, name: nm.value }));
     }
     setStats((s) => ({ ...s, sent: s.sent + 1 }));
+    lastActiveRef.current = Date.now();
+    const found = extractEvents(text);
+    if (found.length) setEvents((old) => [...old.filter((o) => o.id !== found[0].id), found[0]].slice(-12));
     const name = facts.find((f) => f.key === 'name')?.value || settings.name;
     const local = () => reply(text, { name });
     if (!aiOn) { respondLater(local()); return; }
@@ -134,6 +149,8 @@ export default function App() {
       name,
       memory: [...memory.map((m) => m.text), ...facts.map((f) => f.text)],
       summary: summary.text,
+      viewer: viewerRef.current || undefined,
+      events: eventsForPrompt(events),
     })
       .then((r) => { setTyping(false); pushAvatar({ ...r, xp: 6 }); })
       .catch(() => {
@@ -148,7 +165,7 @@ export default function App() {
 
   // Button taps: Claude writes a fresh line when it is connected; the phrase engine is the fallback.
   // The fallback's mood/gesture are kept so the buttons always do something visible.
-  const react = (event, fallback) => {
+  function react(event, fallback) {
     if (!aiOn) { respondLater(fallback); return; }
     setTyping(true);
     askAI({
@@ -164,6 +181,18 @@ export default function App() {
   const quick = (kind) => {
     if (kind === 'hug') setStats((s) => ({ ...s, hugs: s.hugs + 1 }));
     react(`the user pressed the ${kind} action button`, actionReply(kind, { name: settings.name, lang }));
+  };
+  // Webcam mood (opt-in, computed locally). She comforts you when you look sad/upset for a while.
+  const onViewerEmotion = (emotion) => {
+    viewerRef.current = emotion;
+    const now = Date.now();
+    if ((emotion === 'sad' || emotion === 'angry') && now - lastCareRef.current > 120_000 && !typing) {
+      lastCareRef.current = now;
+      react(
+        `the user's face looks ${emotion} on camera. Gently check in on them`,
+        actionReply(emotion === 'sad' ? 'hug' : 'calm', { name: settings.name, lang }),
+      );
+    }
   };
   const pickMood = (name) => react(`the user told her to feel ${name}`, reactionReply(name, { lang }));
   const sendGift = () => {
@@ -188,9 +217,11 @@ export default function App() {
 
   useEffect(() => {
     let alive = true;
-    checkAI().then((ok) => {
+    checkServer().then((h) => {
       if (!alive) return;
+      const ok = Boolean(h.ai);
       setAiOn(ok);
+      setTtsOn(Boolean(h.tts));
       if (ok) toast('Claude is connected', 'She can now chat about anything ♡', '', 5000);
     });
     return () => { alive = false; };
@@ -254,9 +285,85 @@ export default function App() {
       .finally(() => { summarizing.current = false; });
   }, [messages, aiOn, typing, setSummary]);
 
+  // ---- Proactive: follow up on plans (once on load) and a gentle nudge when you go quiet ----
+  const followed = useRef(false);
+  const pushAvatarRef = useRef(pushAvatar);
+  useEffect(() => { pushAvatarRef.current = pushAvatar; });
+  useEffect(() => {
+    if (followed.current) return;
+    const due = dueFollowUps(events);
+    if (!due.length) return;
+    followed.current = true;
+    // Not cancelled on re-render on purpose: pushAvatar changes identity often, so go through a ref.
+    setTimeout(() => {
+      const e = due[0];
+      setEvents((old) => old.map((o) => (o.id === e.id ? { ...o, asked: true } : o)));
+      pushAvatarRef.current({ text: followUpLine(e, { name: settings.name, lang }), mood: 'Shy', delta: 2 });
+    }, 4500);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [events]);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      const now = Date.now();
+      if (document.hidden || typing) return;
+      if (now - lastActiveRef.current < 5 * 60_000 || now - lastNudgeRef.current < 20 * 60_000) return;
+      lastNudgeRef.current = now;
+      lastActiveRef.current = now;
+      react('the user has been quiet for a while. Send one short, warm, non-pushy message', { text: idleLine({ name: settings.name, lang }), mood: 'Happy' });
+    }, 30_000);
+    return () => clearInterval(t);
+  });
+
+  // ---- Account + cloud sync (optional) ----
+  const [auth, setAuthState] = useState(() => account.getAuth());
+  const [syncMsg, setSyncMsg] = useState('');
+  const snapshot = useMemo(() => ({ settings, messages, memory, xp, summary, stats, events }), [settings, messages, memory, xp, summary, stats, events]);
+  const snapRef = useRef(snapshot);
+  useEffect(() => { snapRef.current = snapshot; }, [snapshot]);
+  const pulled = useRef(false);
+
+  const applyRemote = (state) => {
+    for (const k of account.SYNC_KEYS) if (k in state) { try { localStorage.setItem(`mba.${k}`, JSON.stringify(state[k])); } catch { /* ignore */ } }
+    window.location.reload(); // simplest way to make every hook re-read its stored value
+  };
+  const signOut = () => { account.setAuth(null); setAuthState(null); pulled.current = false; setSyncMsg('Signed out.'); };
+  const onAuthError = (e) => {
+    if (e.status === 401) { signOut(); toast('Signed out', 'Please sign in again.', 'warn'); }
+    else setSyncMsg(e.message);
+  };
+  const doAuth = async (mode, email, password) => {
+    setSyncMsg('Working…');
+    try {
+      const r = await (mode === 'register' ? account.register : account.login)(email, password);
+      const a = { token: r.token, email: r.email };
+      account.setAuth(a); setAuthState(a); pulled.current = false;
+      setSyncMsg(`Signed in as ${r.email}.`);
+    } catch (e) { setSyncMsg(e.message); }
+  };
+  // First sync after sign-in: a fresh device takes the cloud copy, an in-use device uploads its own.
+  useEffect(() => {
+    if (!auth || pulled.current) return;
+    pulled.current = true;
+    account.pull(auth.token).then((r) => {
+      if (r.state && account.isFresh(snapRef.current)) applyRemote(r.state);
+      else return account.push(auth.token, snapRef.current).then(() => setSyncMsg('Synced.'));
+    }).catch(onAuthError);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth]);
+  // Then upload changes a few seconds after they stop.
+  useEffect(() => {
+    if (!auth || !pulled.current) return;
+    const h = setTimeout(() => account.push(auth.token, snapRef.current).then(() => setSyncMsg('Synced just now.')).catch(onAuthError), 4000);
+    return () => clearTimeout(h);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot, auth]);
+  const syncNow = () => account.push(auth.token, snapRef.current).then(() => setSyncMsg('Synced just now.')).catch(onAuthError);
+  const loadCloud = () => account.pull(auth.token).then((r) => { if (r.state) applyRemote(r.state); else setSyncMsg('Nothing in the cloud yet.'); }).catch(onAuthError);
+
   const resetAll = () => {
     if (!window.confirm('Reset chat, memory and settings on this device?')) return;
-    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setSummary({ text: '', lastId: '' }); setStats(EMPTY_STATS); setXp(0); setMood('Happy'); setScore(98);
+    setSettings(DEFAULTS); setMessages(WELCOME); setMemory([]); setEvents([]); setSummary({ text: '', lastId: '' }); setStats(EMPTY_STATS); setXp(0); setMood('Happy'); setScore(98);
     setSheet(null);
   };
 
@@ -266,6 +373,7 @@ export default function App() {
     .filter(Boolean).join(' ');
 
   return (
+    <I18nContext.Provider value={i18n}>
     <div className="app">
       <Room />
       <Sidebar
@@ -300,6 +408,7 @@ export default function App() {
               facePose={facePose}
               speaking={speech.speaking}
               action={action}
+              quality={settings.quality}
               hairColor={settings.hair}
               outfitColor={settings.outfit}
               modelEntries={modelEntries}
@@ -309,7 +418,13 @@ export default function App() {
 
             <div className={`cam-pop ${cameraOpen ? 'open' : ''}`}>
               <button className="cam-close" onClick={() => setCameraOpen(false)} aria-label="Hide camera panel"><X size={18} /></button>
-              <CameraPanel onFacePose={setFacePose} onCameraChange={setCameraOn} />
+              <CameraPanel
+                onFacePose={setFacePose}
+                onCameraChange={setCameraOn}
+                emotionAware={settings.emotionAware}
+                onToggleEmotion={(v) => { viewerRef.current = ''; setSettings((s) => ({ ...s, emotionAware: v })); }}
+                onEmotion={onViewerEmotion}
+              />
             </div>
 
             <Dock
@@ -336,7 +451,7 @@ export default function App() {
       <Toasts toasts={toasts} onClose={closeToast} />
 
       {sheet && (
-        <Sheet title={SHEET_TITLES[sheet]} onClose={() => setSheet(null)}>
+        <Sheet title={i18n.t(SHEET_TITLES[sheet])} onClose={() => setSheet(null)}>
           {sheet === 'Customization' && (
             <CustomizeSheet
               settings={settings}
@@ -348,11 +463,13 @@ export default function App() {
               onRemoveModel={removeModel}
             />
           )}
-          {sheet === 'Settings' && <SettingsSheet settings={settings} setSettings={setSettings} onReset={resetAll} voices={speech.voices} onTestVoice={() => speech.speak(lang === 'ar' ? 'أهلاً يا حبيبي، ده صوتي الجديد. عاجبك؟' : 'Hi my love, this is my voice. Do you like it?')} />}
+          {sheet === 'Settings' && <SettingsSheet settings={settings} setSettings={setSettings} onReset={resetAll} voices={speech.voices} ttsOn={ttsOn} onTestVoice={() => speech.speak(lang === 'ar' ? 'أهلاً يا حبيبي، ده صوتي الجديد. عاجبك؟' : 'Hi my love, this is my voice. Do you like it?')} />}
           {sheet === 'Memory' && (
             <MemorySheet
               memory={memory}
               summary={summary.text}
+              events={events}
+              onDropEvent={(id) => setEvents((o) => o.filter((x) => x.id !== id))}
               stats={stats}
               level={level}
               onClearSummary={() => setSummary({ text: '', lastId: summary.lastId })}
@@ -361,9 +478,11 @@ export default function App() {
             />
           )}
           {sheet === 'Emotions' && <EmotionsSheet mood={mood} onPick={(n) => { pickMood(n); setSheet(null); }} />}
+          {sheet === 'Account' && <AccountSheet auth={auth} message={syncMsg} onAuth={doAuth} onSignOut={signOut} onSyncNow={syncNow} onLoadCloud={loadCloud} />}
           {sheet === 'About' && <AboutSheet aiOn={aiOn} />}
         </Sheet>
       )}
     </div>
+    </I18nContext.Provider>
   );
 }

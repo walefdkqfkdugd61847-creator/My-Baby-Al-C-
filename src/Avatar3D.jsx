@@ -26,6 +26,7 @@ export default function Avatar3D({
   action = null, // { type, id } — a new object retriggers the gesture
   hairColor = '#17101f',
   outfitColor = '#1c1426',
+  quality = 'high', // 'low' = lighter rendering for phones / old laptops
   modelEntries = null, // [{name, data}] picked by the user; null = default file or built-in avatar
   onModelLoad,
   onModelError,
@@ -41,6 +42,7 @@ export default function Avatar3D({
   const onModelErrorRef = useRef(onModelError);
   useEffect(() => { onModelErrorRef.current = onModelError; }, [onModelError]);
   const apiRef = useRef(null);
+  const qualityRef = useRef(quality);
 
   useEffect(() => { facePoseRef.current = facePose; }, [facePose]);
   useEffect(() => { moodRef.current = mood; }, [mood]);
@@ -69,8 +71,9 @@ export default function Avatar3D({
     camera.lookAt(0, -0.05, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.shadowMap.enabled = true;
+    const pixelCap = () => (qualityRef.current === 'low' ? 1 : 2);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap()));
+    renderer.shadowMap.enabled = qualityRef.current !== 'low';
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.NoToneMapping;
@@ -505,7 +508,17 @@ export default function Avatar3D({
         lastMood = moodRef.current;
       }
     };
-    apiRef.current = { attachModel, detachModel };
+    apiRef.current = {
+      attachModel,
+      detachModel,
+      setQuality: (q) => {
+        qualityRef.current = q;
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelCap()));
+        renderer.shadowMap.enabled = q !== 'low';
+        scene.traverse((o) => { if (o.material) o.material.needsUpdate = true; });
+        resize();
+      },
+    };
 
     // Go back to the idle clip, or to the model's rest pose when it has none.
     const toIdle = (fade = 0.35) => {
@@ -761,6 +774,8 @@ export default function Avatar3D({
     // Colours are applied by the effect above, so the scene is built once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => { qualityRef.current = quality; apiRef.current?.setQuality?.(quality); }, [quality]);
 
   // Load / replace the custom character. Declared after the scene effect so apiRef exists.
   useEffect(() => {
