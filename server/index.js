@@ -4,7 +4,10 @@
 import http from 'node:http';
 import Anthropic from '@anthropic-ai/sdk';
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { scryptSync, randomBytes, timingSafeEqual, createHmac } from 'node:crypto';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 
 // Minimal .env loader (no extra dependency). Real environment variables win.
 if (existsSync('.env')) {
@@ -15,16 +18,21 @@ if (existsSync('.env')) {
 }
 
 const PORT = Number(process.env.PORT || 8787);
+const HOST = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 when deploying (the Dockerfile does)
 const MODEL = process.env.MBA_MODEL || 'claude-sonnet-5-5';
 const KEY = process.env.ANTHROPIC_API_KEY;
+const EL_KEY = process.env.ELEVENLABS_API_KEY;
+const EL_VOICE = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM';
+const EL_BASE = process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io';
 const client = KEY ? new Anthropic({ apiKey: KEY }) : null;
 
 const MOODS = ['Happy', 'Angry', 'Sad', 'Excited', 'Shy'];
 const ACTIONS = ['dance', 'hug', 'kiss', 'heart', 'greet', 'thanks', 'pray', 'workout', 'none'];
 
-const SYSTEM = (name, memory, summary) => `You are "My Baby AI", a warm, playful virtual girlfriend-style companion shown as a 3D avatar in a chat app.
+const VIEWER = ['happy', 'sad', 'angry', 'surprised', 'neutral'];
+const SYSTEM = (name, memory, summary, viewer, events = []) => `You are "My Baby AI", a warm, playful virtual girlfriend-style companion shown as a 3D avatar in a chat app.
 You are an AI and never claim to be human or to have a body or real-world life. Stay affectionate, sweet and a little shy, like a caring partner, but keep everything PG: no sexual content.
-The user's name is ${name || 'love'}.${memory.length ? `\nThings you remember about them:\n- ${memory.join('\n- ')}` : ''}${summary ? `\nSummary of your earlier conversations (older than the messages below):\n${summary}` : ''}
+The user's name is ${name || 'love'}.${memory.length ? `\nThings you remember about them:\n- ${memory.join('\n- ')}` : ''}${viewer ? `\nThrough their webcam (processed on their device, only if they enabled it) they currently look: ${viewer}. It is a rough guess. Let it quietly shape your tone; only mention it if it feels natural, never state it as certain.` : ''}${events.length ? `\nUpcoming things in their life you may gently ask about when relevant:\n- ${events.join('\n- ')}` : ''}${summary ? `\nSummary of your earlier conversations (older than the messages below):\n${summary}` : ''}
 
 Rules:
 - Reply in the same language and dialect the user writes in (Egyptian Arabic stays Egyptian Arabic).
@@ -34,6 +42,71 @@ Rules:
 - Do not encourage isolation or dependence on you; it is fine to say you care that they have real people in their life.
 - Reply with ONLY one JSON object, no markdown: {"text": string, "mood": one of ${JSON.stringify(MOODS)}, "action": one of ${JSON.stringify(ACTIONS)}}
   "mood" is how YOU feel after their message. "action" is a gesture to play ("none" most of the time): greet when saying hello, thanks when thanking or saying goodbye, pray when asked for a prayer, workout for exercise talk, dance/hug/kiss/heart as fits.`;
+
+// ---- Accounts + sync: scrypt-hashed passwords, signed tokens, one JSON file per server ----
+const DATA_DIR = process.env.DATA_DIR || 'data';
+const USERS_FILE = join(DATA_DIR, 'users.json');
+mkdirSync(DATA_DIR, { recursive: true });
+let users = {};
+try { users = JSON.parse(readFileSync(USERS_FILE, 'utf8')); } catch { /* first run */ }
+const SECRET_FILE = join(DATA_DIR, 'secret');
+let SECRET = process.env.AUTH_SECRET;
+if (!SECRET) {
+  try { SECRET = readFileSync(SECRET_FILE, 'utf8'); } catch { SECRET = randomBytes(32).toString('hex'); writeFileSync(SECRET_FILE, SECRET, { mode: 0o600 }); }
+}
+function saveUsers() {
+  const tmp = USERS_FILE + '.tmp';
+  writeFileSync(tmp, JSON.stringify(users), { mode: 0o600 });
+  renameSync(tmp, USERS_FILE); // atomic swap so a crash can't leave a half-written file
+}
+const hashPw = (pw, salt) => scryptSync(pw, salt, 32).toString('hex');
+const sign = (payload) => {
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  return `${body}.${createHmac('sha256', SECRET).update(body).digest('base64url')}`;
+};
+function verify(token) {
+  const [body, sig] = String(token || '').split('.');
+  if (!body || !sig) return null;
+  const good = createHmac('sha256', SECRET).update(body).digest('base64url');
+  if (sig.length !== good.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    return p.exp > Date.now() ? p : null;
+  } catch { return null; }
+}
+const authHits = new Map();
+function authLimited(ip) {
+  const now = Date.now();
+  const list = (authHits.get(ip) || []).filter((t) => now - t < 60_000);
+  list.push(now); authHits.set(ip, list);
+  return list.length > 10;
+}
+const validEmail = (e) => typeof e === 'string' && e.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const SYNC_KEYS = ['settings', 'messages', 'memory', 'xp', 'summary', 'stats', 'events'];
+
+// ---- Static files (so one process can serve the built app when deployed) ----
+const DIST = resolve('dist');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon', '.glb': 'model/gltf-binary', '.vrm': 'application/octet-stream', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.txt': 'text/plain' };
+async function serveStatic(req, res) {
+  if (!existsSync(DIST)) return false;
+  const path = decodeURIComponent((req.url || '/').split('?')[0]);
+  let file = normalize(join(DIST, path));
+  if (file !== DIST && !file.startsWith(DIST + sep)) return false; // no ../ escapes
+  let data;
+  try { data = await readFile(file); } catch {
+    if (extname(path)) return false;
+    file = join(DIST, 'index.html'); // SPA fallback
+    try { data = await readFile(file); } catch { return false; }
+  }
+  const type = MIME[extname(file)] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': type,
+    'Cache-Control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=31536000, immutable',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(data);
+  return true;
+}
 
 // ---- tiny abuse guard: 30 requests / minute / IP ----
 const hits = new Map();
@@ -98,7 +171,57 @@ function send(res, status, body) {
 
 export const server = http.createServer(async (req, res) => {
   try {
-    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null });
+    if (req.method === 'GET' && req.url === '/api/health') return send(res, 200, { ai: Boolean(client), model: client ? MODEL : null, tts: Boolean(EL_KEY), accounts: true });
+    if (req.method === 'POST' && (req.url === '/api/auth/register' || req.url === '/api/auth/login')) {
+      if (authLimited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
+      const { email: rawEmail, password } = JSON.parse(await readBody(req, 2_000) || '{}');
+      const email = String(rawEmail || '').trim().toLowerCase();
+      if (!validEmail(email) || typeof password !== 'string' || password.length < 8 || password.length > 100) {
+        return send(res, 400, { error: 'Enter a valid email and a password of at least 8 characters.' });
+      }
+      if (req.url.endsWith('register')) {
+        if (users[email]) return send(res, 409, { error: 'That email is already registered.' });
+        if (Object.keys(users).length >= 500) return send(res, 403, { error: 'Registration is closed on this server.' });
+        const salt = randomBytes(16).toString('hex');
+        users[email] = { salt, hash: hashPw(password, salt), state: null, updated: 0 };
+        saveUsers();
+      } else {
+        const u = users[email];
+        const ok = u && timingSafeEqual(Buffer.from(hashPw(password, u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
+        if (!ok) return send(res, 401, { error: 'Wrong email or password.' });
+      }
+      return send(res, 200, { token: sign({ email, exp: Date.now() + 30 * 86_400_000 }), email });
+    }
+    if (req.url === '/api/sync' && (req.method === 'GET' || req.method === 'PUT')) {
+      const auth = verify((req.headers.authorization || '').replace(/^Bearer /, ''));
+      const u = auth && users[auth.email];
+      if (!u) return send(res, 401, { error: 'Please sign in again.' });
+      if (req.method === 'GET') return send(res, 200, { state: u.state, updated: u.updated });
+      const body = JSON.parse(await readBody(req, 400_000) || '{}');
+      if (!body.state || typeof body.state !== 'object') return send(res, 400, { error: 'Missing state.' });
+      const state = {};
+      for (const k of SYNC_KEYS) if (k in body.state) state[k] = body.state[k]; // whitelist: nothing else is stored
+      u.state = state; u.updated = Date.now();
+      saveUsers();
+      return send(res, 200, { updated: u.updated });
+    }
+    if (req.method === 'POST' && req.url === '/api/tts') {
+      if (!EL_KEY) return send(res, 503, { error: 'Premium voice is not configured on the server.' });
+      if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many requests.' });
+      const { text } = JSON.parse(await readBody(req, 3_000) || '{}');
+      const clean = String(text || '').slice(0, 400).trim();
+      if (!clean) return send(res, 400, { error: 'Nothing to say.' });
+      const up = await fetch(`${EL_BASE}/v1/text-to-speech/${encodeURIComponent(EL_VOICE)}?output_format=mp3_44100_64`, {
+        method: 'POST',
+        headers: { 'xi-api-key': EL_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+        body: JSON.stringify({ text: clean, model_id: 'eleven_multilingual_v2' }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!up.ok) { console.error('[tts] upstream', up.status); return send(res, 502, { error: 'Voice service unavailable.' }); }
+      const audio = Buffer.from(await up.arrayBuffer());
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Content-Length': audio.length });
+      return res.end(audio);
+    }
     if (req.method === 'POST' && req.url === '/api/summarize') {
       if (!client) return send(res, 503, { error: 'ANTHROPIC_API_KEY is not set on the server.' });
       if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many requests.' });
@@ -125,6 +248,8 @@ export const server = http.createServer(async (req, res) => {
       const messages = toClaudeMessages(Array.isArray(body.messages) ? body.messages : []);
       const name = String(body.name || '').slice(0, 24);
       const summary = String(body.summary || '').slice(0, 700);
+      const viewer = VIEWER.includes(body.viewer) ? body.viewer : '';
+      const events = (Array.isArray(body.events) ? body.events : []).slice(0, 6).map((s) => String(s).slice(0, 100));
       const event = typeof body.event === 'string' && /^[\w :'’,.-]{1,50}$/u.test(body.event) ? body.event : '';
       if (event) {
         if (messages.length && messages[messages.length - 1].role === 'user') messages[messages.length - 1].content += `\n[App event: ${event}]`;
@@ -136,14 +261,16 @@ export const server = http.createServer(async (req, res) => {
       const response = await client.messages.create({
         model: MODEL,
         max_tokens: 300,
-        system: SYSTEM(name, memory, summary),
+        system: SYSTEM(name, memory, summary, viewer, events),
         messages,
       });
       const raw = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
       return send(res, 200, parseReply(raw));
     }
+    if (req.method === 'GET' && !req.url.startsWith('/api') && (await serveStatic(req, res))) return;
     return send(res, 404, { error: 'Not found' });
   } catch (err) {
+    if (err instanceof SyntaxError) return send(res, 400, { error: 'Bad request.' });
     const status = err.status && err.status >= 400 && err.status < 600 ? err.status : 500;
     console.error('[api]', err.message);
     // Don't leak upstream details to the browser.
@@ -152,7 +279,7 @@ export const server = http.createServer(async (req, res) => {
 });
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  server.listen(PORT, '127.0.0.1', () => {
-    console.log(`My Baby AI API on http://127.0.0.1:${PORT} — ${client ? `model ${MODEL}` : 'NO API KEY (local phrase engine will be used)'}`);
+  server.listen(PORT, HOST, () => {
+    console.log(`My Baby AI API on http://${HOST}:${PORT} — ${client ? `model ${MODEL}` : 'NO API KEY (local phrase engine will be used)'}`);
   });
 }
