@@ -20,6 +20,7 @@ export default function Room() {
   useEffect(() => { const t = setInterval(() => setPhase(timePhase()), 60_000); return () => clearInterval(t); }, []);
   return (
     <div className={`room phase-${phase}`} aria-hidden="true">
+      <img className="room-photo" src={`${import.meta.env.BASE_URL}room.jpg`} alt="" decoding="async" onLoad={(e) => e.currentTarget.parentElement.classList.add('has-photo')} onError={(e) => e.currentTarget.remove()} />
       <svg viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
         <defs>
           <radialGradient id="wall" cx="50%" cy="48%" r="75%">

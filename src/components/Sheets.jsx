@@ -104,6 +104,13 @@ export function SettingsSheet({ settings, setSettings, onReset, voices = [], tts
         <input type="checkbox" checked={settings.voiceReplies} onChange={(e) => setSettings((s) => ({ ...s, voiceReplies: e.target.checked }))} />
         <span>{t('Speak her replies out loud')}</span>
       </label>
+      <label className="field">
+        <span>Theme</span>
+        <select value={settings.theme} onChange={(e) => setSettings((s) => ({ ...s, theme: e.target.value }))}>
+          <option value="neon">Neon (original design)</option>
+          <option value="glass">Glass Prime (frosted)</option>
+        </select>
+      </label>
       <h4>{t('Performance')}</h4>
       <label className="field">
         <span>{t('Graphics quality')}</span>
@@ -247,7 +254,7 @@ export function EmotionsSheet({ mood, onPick }) {
 export function AboutSheet({ aiOn }) {
   return (
     <>
-      <p><b>My Baby AI</b> v2.0.1 — a virtual 3D companion.</p>
+      <p><b>My Baby AI</b> v2.3.0 — a virtual 3D companion.</p>
       <p className="hint">
         {aiOn
           ? 'Brain: Claude (via your local server). Your messages are sent to Anthropic to generate replies.'
