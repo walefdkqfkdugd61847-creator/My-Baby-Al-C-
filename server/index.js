@@ -26,7 +26,6 @@ const HOST = process.env.HOST || '127.0.0.1'; // set HOST=0.0.0.0 when deploying
 const OR_KEY = process.env.OPENROUTER_API_KEY || (/^sk-or-/.test(process.env.ANTHROPIC_API_KEY || '') ? process.env.ANTHROPIC_API_KEY : '');
 const KEY = /^sk-or-/.test(process.env.ANTHROPIC_API_KEY || '') ? '' : process.env.ANTHROPIC_API_KEY;
 const OR_BASE = process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1';
-const MODEL = process.env.MBA_MODEL || (OR_KEY && !KEY ? 'anthropic/claude-sonnet-4.5' : 'claude-sonnet-5-5');
 const EL_KEY = process.env.ELEVENLABS_API_KEY;
 const EL_VOICE = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM';
 const EL_BASE = process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io';
@@ -60,28 +59,62 @@ async function edgeSpeak(text, ar) {
 }
 const xmlEsc = (t) => t.replace(/[<>&"']/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const anthropic = KEY ? new Anthropic({ apiKey: KEY }) : null;
-const client = anthropic || OR_KEY ? true : null; // truthy when any brain is configured
 
-// One call for both providers. Returns plain text. Errors carry .status so callers can explain them.
-async function complete({ system, messages, max_tokens }) {
-  if (anthropic) {
-    const r = await anthropic.messages.create({ model: MODEL, max_tokens, system, messages });
-    return r.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+// ---- AI providers, tried in order. If one fails (no credit, rate limit, outage) the next one answers. ----
+// 1 Anthropic  2 any OpenAI-compatible API (Groq, Google Gemini, Cerebras, Ollama…)  3 OpenRouter  4 OpenRouter's free models.
+const AI_KEY = process.env.AI_API_KEY || '';
+const AI_BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
+const PROVIDERS = [];
+if (anthropic) PROVIDERS.push({ id: 'anthropic', label: 'Anthropic', model: process.env.MBA_MODEL || 'claude-sonnet-5-5' });
+if (AI_BASE) PROVIDERS.push({ id: 'compat', label: process.env.AI_LABEL || 'AI provider', base: AI_BASE, key: AI_KEY, model: process.env.AI_MODEL || process.env.MBA_MODEL || 'default' });
+if (OR_KEY) {
+  const orModel = process.env.OPENROUTER_MODEL || (PROVIDERS.length ? '' : process.env.MBA_MODEL) || 'anthropic/claude-sonnet-4.5';
+  PROVIDERS.push({ id: 'openrouter', label: 'OpenRouter', base: OR_BASE, key: OR_KEY, model: orModel, extra: { 'X-Title': 'My Baby AI' } });
+  if (process.env.OPENROUTER_FREE_FALLBACK !== 'off' && !/:free$|^openrouter\/free$/.test(orModel)) {
+    PROVIDERS.push({ id: 'openrouter-free', label: 'OpenRouter (free models)', base: OR_BASE, key: OR_KEY, model: 'openrouter/free', extra: { 'X-Title': 'My Baby AI' } });
   }
-  const r = await fetch(`${OR_BASE}/chat/completions`, {
+}
+const client = PROVIDERS.length ? true : null; // truthy when any brain is configured
+const MODEL = PROVIDERS[0]?.model || null;
+const pausedUntil = new Map(); // provider id -> timestamp: skip providers that just failed for good reasons
+
+async function callProvider(p, { system, messages, max_tokens }) {
+  const fail = (status, msg) => Object.assign(new Error(`${p.id} ${msg}`), { status, provider: p.id, label: p.label, model: p.model });
+  if (p.id === 'anthropic') {
+    try {
+      const r = await anthropic.messages.create({ model: p.model, max_tokens, system, messages });
+      return r.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+    } catch (e) { throw Object.assign(e, { provider: p.id, label: p.label, model: p.model }); }
+  }
+  const r = await fetch(`${p.base}/chat/completions`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${OR_KEY}`, 'Content-Type': 'application/json', 'X-Title': 'My Baby AI' },
-    body: JSON.stringify({ model: MODEL, max_tokens, messages: [{ role: 'system', content: system }, ...messages] }),
+    headers: { ...(p.key ? { Authorization: `Bearer ${p.key}` } : {}), 'Content-Type': 'application/json', ...(p.extra || {}) },
+    body: JSON.stringify({ model: p.model, max_tokens, messages: [{ role: 'system', content: system }, ...messages] }),
     signal: AbortSignal.timeout(25_000),
   });
-  if (!r.ok) {
-    const detail = await r.text().catch(() => '');
-    throw Object.assign(new Error(`openrouter ${r.status}: ${detail.slice(0, 200)}`), { status: r.status, provider: 'openrouter' });
+  if (!r.ok) throw fail(r.status, `${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  const text = (await r.json()).choices?.[0]?.message?.content;
+  if (typeof text !== 'string' || !text.trim()) throw fail(502, 'empty reply');
+  // Some free models think out loud; keep only the answer.
+  return text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+}
+
+// Returns plain text from the first provider that works. The thrown error describes the most useful failure.
+async function complete(args) {
+  let firstErr = null;
+  for (const p of PROVIDERS) {
+    if ((pausedUntil.get(p.id) || 0) > Date.now()) continue;
+    try {
+      return await callProvider(p, args);
+    } catch (e) {
+      console.error(`[ai] ${p.id} failed:`, String(e.message).slice(0, 160));
+      const st = e.status || 0;
+      if (st === 401 || st === 402 || st === 403 || (st === 400 && /credit|balance|billing/i.test(String(e.message)))) pausedUntil.set(p.id, Date.now() + 5 * 60_000);
+      else if (st === 429) pausedUntil.set(p.id, Date.now() + 30_000);
+      if (!firstErr) firstErr = e;
+    }
   }
-  const j = await r.json();
-  const text = j.choices?.[0]?.message?.content;
-  if (typeof text !== 'string' || !text.trim()) throw Object.assign(new Error('openrouter: empty reply'), { status: 502, provider: 'openrouter' });
-  return text;
+  throw firstErr || Object.assign(new Error('all AI providers are paused'), { status: 429, provider: 'none', label: 'The AI' });
 }
 
 const MOODS = ['Happy', 'Angry', 'Sad', 'Excited', 'Shy'];
@@ -376,7 +409,7 @@ export async function handle(req, res) {
       return send(res, 200, { summary: out });
     }
     if (req.method === 'POST' && req.url === '/api/chat') {
-      if (!client) return send(res, 503, { error: 'No AI key is set on the server (ANTHROPIC_API_KEY or OPENROUTER_API_KEY).' });
+      if (!client) return send(res, 503, { error: 'No AI provider is configured on the server (ANTHROPIC_API_KEY, OPENROUTER_API_KEY or AI_BASE_URL).' });
       if (limited(req.socket.remoteAddress)) return send(res, 429, { error: 'Too many messages, slow down a little.' });
 
       const body = JSON.parse(await readBody(req) || '{}');
@@ -405,14 +438,12 @@ export async function handle(req, res) {
     // Don't leak upstream details to the browser.
     if (status === 413) return send(res, 413, { error: 'Message too large.' });
     // Say what is wrong (safe, generic wording; never echo upstream text or keys).
-    const who = err.provider === 'openrouter' ? 'OpenRouter' : 'Anthropic';
-    const hint = err.provider === 'openrouter' && err.status === 402 ? 'OpenRouter says there is no credit. Add credit at openrouter.ai/credits (or use a model whose id ends with :free).'
-      : err.provider === 'openrouter' && err.status === 400 ? `OpenRouter rejected the request. Check the model id "${MODEL}" (set MBA_MODEL to an id from openrouter.ai/models).`
+    const who = err.label || 'The AI';
+    const hint = err.status === 402 ? `${who} has no credit left. Add credit, or set a free provider (see README: AI_BASE_URL) or use OpenRouter free models.`
       : err.status === 401 ? `The ${who} API key is invalid or has a typo/space. Re-paste it in the environment variables and redeploy.`
       : err.status === 403 ? `The ${who} key is not allowed to use this model.`
-      : err.status === 404 ? `${who}: model "${MODEL}" was not found for this key. Set MBA_MODEL to a model your account can use.`
-      : err.status === 400 && /credit|balance|billing/i.test(String(err.message)) ? 'The Anthropic account has no API credit. Add credit under Plans & Billing in the Anthropic Console.'
-      : err.status === 429 ? `${who} rate limit reached. Try again in a moment.`
+      : err.status === 404 || err.status === 400 ? `${who}: the model "${err.model || MODEL}" was not accepted. Check the model name in your environment variables.`
+      : err.status === 429 ? `${who} rate limit reached (free plans allow only a few requests per minute/day). Try again in a moment.`
       : err.status === 529 || err.status >= 500 ? `${who} is overloaded right now. Try again in a moment.`
       : 'The AI service is unavailable right now.';
     return send(res, 502, { error: hint, code: err.status || 0 });
