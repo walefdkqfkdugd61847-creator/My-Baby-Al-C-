@@ -66,7 +66,7 @@ const AI_KEY = process.env.AI_API_KEY || '';
 const AI_BASE = (process.env.AI_BASE_URL || '').replace(/\/+$/, '');
 const PROVIDERS = [];
 if (anthropic) PROVIDERS.push({ id: 'anthropic', label: 'Anthropic', model: process.env.MBA_MODEL || 'claude-sonnet-5-5' });
-if (AI_BASE) PROVIDERS.push({ id: 'compat', label: process.env.AI_LABEL || 'AI provider', base: AI_BASE, key: AI_KEY, model: process.env.AI_MODEL || process.env.MBA_MODEL || 'default' });
+if (AI_BASE) PROVIDERS.push({ id: 'compat', label: process.env.AI_LABEL || 'AI provider', base: AI_BASE, key: AI_KEY, authHeader: (process.env.AI_AUTH_HEADER || '').trim(), model: process.env.AI_MODEL || process.env.MBA_MODEL || 'default' });
 if (OR_KEY) {
   const orModel = process.env.OPENROUTER_MODEL || (PROVIDERS.length ? '' : process.env.MBA_MODEL) || 'anthropic/claude-sonnet-4.5';
   PROVIDERS.push({ id: 'openrouter', label: 'OpenRouter', base: OR_BASE, key: OR_KEY, model: orModel, extra: { 'X-Title': 'My Baby AI' } });
@@ -88,7 +88,7 @@ async function callProvider(p, { system, messages, max_tokens }) {
   }
   const r = await fetch(`${p.base}/chat/completions`, {
     method: 'POST',
-    headers: { ...(p.key ? { Authorization: `Bearer ${p.key}` } : {}), 'Content-Type': 'application/json', ...(p.extra || {}) },
+    headers: { ...(p.key ? (p.authHeader ? { [p.authHeader]: p.key } : { Authorization: `Bearer ${p.key}` }) : {}), 'Content-Type': 'application/json', ...(p.extra || {}) },
     body: JSON.stringify({ model: p.model, max_tokens, messages: [{ role: 'system', content: system }, ...messages] }),
     signal: AbortSignal.timeout(25_000),
   });
